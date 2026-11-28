@@ -191,7 +191,14 @@ Work is NOT complete until `git push` succeeds. When ending a work session:
 
 - Two AWS accounts: default profile = personal, `--profile tmi` = project account. `tmi.dev` hosted zone now lives in the project account (zone `Z017072317XPHCAN503JC`); the old personal zone `Z0771889287QQTOYN4BDL` is being retired. SPA is `www.tmi.dev` (CloudFront `d11dob1we4l0n7.cloudfront.net`), API is `api.tmi.dev`; `*.aws.tmi.dev` names are stale.
 - Terraform: `tmi-ux/terraform/aws` and `tmi/terraform/environments/aws-public`, run with `export AWS_PROFILE=tmi`. Local `dig @ns` against the new nameservers times out from this network; use `aws route53 test-dns-answer` to verify records.
-- **Never release the NAT egress EIP `34.232.165.1`** (`eipalloc-07c325e51173c0bc9`) unless Eric explicitly instructs it, naming the address: an external monitor depends on it. It lives in `terraform/environments/aws-persistent` (never destroyed; no `state rm`); `aws-public` only looks it up. See `docs/superpowers/specs/2026-09-26-adr-fixed-nat-egress-eip.md`.
+- Every AWS CLI/Terraform operation against the tmi account uses the `tmi` profile (`AWS_PROFILE=tmi`).
+
+### Protected AWS Resources
+
+- **Never release, disassociate, or otherwise put at risk the tmi NAT egress EIP `34.232.165.1`** (`eipalloc-07c325e51173c0bc9`, account 967218005408, us-east-1) unless the user explicitly instructs it, naming the address. An external monitor depends on it. This includes destroying the `aws-persistent` Terraform stack, `state rm` of the EIP, and weakening the `deny-release-tmi-nat-eip` IAM policy. A PreToolUse hook (`~/.claude/hooks/protect-tmi-eip.py`) enforces this.
+
+### Infrastructure-as-Code
+
 - **Terraform is the only IaC tool.** Infrastructure lives in `terraform/environments/<env>` (`aws-public` is live) and `terraform/modules/<name>/aws`. Change infrastructure there, not with `aws` CLI mutations. There is no CDK or CloudFormation, so ignore advice that assumes either (including `{{resolve:secretsmanager:...}}`).
 - **Workloads are not Terraform's job.** Terraform owns infra and bootstrap objects (namespace, ConfigMap, Secret, IRSA service account); every Deployment/Service/Ingress belongs to the kustomize overlay in `deployments/k8s/dev/aws`. Adding a workload to Terraform re-breaks that boundary.
 - Run Terraform from the environment directory with the `tmi` profile (`cd terraform/environments/aws-public && AWS_PROFILE=tmi terraform plan`) and read the plan before applying. `terraform.tfvars` is generated and gitignored; `scripts/deploy-aws.sh` rewrites it on every run, so hand-edits are temporary.
