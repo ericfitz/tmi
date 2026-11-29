@@ -440,8 +440,8 @@ func TestCreateThreatModelWithDuplicateOwner(t *testing.T) {
 	assert.Equal(t, openapi_types.Email("test@example.com"), tm.Owner.Email)
 }
 
-// TestUpdateThreatModelOwnerChange tests the rule that when the owner changes, the original owner
-// is added to the authorization list with owner role
+// TestUpdateThreatModelOwnerChange tests that PUT rejects the owner field even from an owner
+// (#1287); the owner-change rules are covered through PATCH in TestOwnershipTransferViaPatching.
 func TestUpdateThreatModelOwnerChange(t *testing.T) {
 	// Create initial router and threat model
 	originalRouter := setupThreatModelRouter() // original owner is test@example.com
@@ -469,15 +469,13 @@ func TestUpdateThreatModelOwnerChange(t *testing.T) {
 	originalRouter.ServeHTTP(patchW, patchReq)
 	assert.Equal(t, http.StatusOK, patchW.Code)
 
-	// Now, as the new user, change the owner
-	// Create update request with required fields
-	// Note: Don't include the new owner in authorization - they will be added automatically
+	// Now, as the new owner-role user, try to change the owner via PUT
 	updateRequest := map[string]any{
 		"name":                   tm.Name,
 		"description":            tm.Description,
 		"owner":                  "newowner@example.com",
-		"threat_model_framework": "STRIDE",           // Required field
-		"authorization":          []map[string]any{}, // Empty - owner added automatically
+		"threat_model_framework": "STRIDE",
+		"authorization":          []map[string]any{},
 	}
 
 	updateBody, _ := json.Marshal(updateRequest)
@@ -487,29 +485,13 @@ func TestUpdateThreatModelOwnerChange(t *testing.T) {
 
 	newOwnerRouter.ServeHTTP(updateW, updateReq)
 
-	// Assert response - debug if error
-	if updateW.Code != http.StatusOK {
-		t.Logf("Update failed with status %d, body: %s", updateW.Code, updateW.Body.String())
-	}
-	assert.Equal(t, http.StatusOK, updateW.Code)
+	assert.Equal(t, http.StatusBadRequest, updateW.Code, "body: %s", updateW.Body.String())
 
-	var resultTM ThreatModel
-	err := json.Unmarshal(updateW.Body.Bytes(), &resultTM)
+	// The stored owner and ACL are unchanged
+	stored, err := ThreatModelStore.Get(tm.Id.String())
 	require.NoError(t, err)
-
-	// Check that the owner was changed
-	assert.Equal(t, "newowner@example.com", resultTM.Owner.ProviderId)
-
-	// Check that the original owner is still in the authorization list with owner role
-	// Note: The original owner's provider ID is "test@example.com" (set by fake auth middleware)
-	foundOriginalOwner := false
-	for _, auth := range derefAuthSlice(resultTM.Authorization) {
-		if auth.ProviderId == testEmailDefault && auth.Role == RoleOwner {
-			foundOriginalOwner = true
-			break
-		}
-	}
-	assert.True(t, foundOriginalOwner, "Original owner should still have owner role in authorization")
+	assert.Equal(t, testEmailDefault, stored.Owner.ProviderId)
+	assert.NotEmpty(t, derefAuthSlice(stored.Authorization), "rejected PUT must not clear the ACL")
 }
 
 // TestUpdateThreatModelWithDuplicateSubjects tests updating a threat model with duplicate subjects
@@ -521,8 +503,7 @@ func TestUpdateThreatModelWithDuplicateSubjects(t *testing.T) {
 	updateRequest := map[string]any{
 		"name":                   tm.Name,
 		"description":            tm.Description,
-		"owner":                  tm.Owner.ProviderId, // Send the provider_id string, not the User object
-		"threat_model_framework": "STRIDE",            // Required field
+		"threat_model_framework": "STRIDE", // Required field
 		"authorization": []map[string]any{
 			{
 				"principal_type": "user", "provider": "test", "provider_id": "test@example.com",
@@ -826,9 +807,16 @@ func TestReadWriteDeletePermissions(t *testing.T) {
 	// Writer should be able to update description only
 	// Note: Don't include 'owner' field - that would trigger owner-change check
 	// Only include fields from ThreatModelInput schema: name, description, etc.
+	// PUT replaces the ACL, so the writer sends back the ACL it read; omitting
+	// it would clear the ACL, which requires owner (#1268).
+	var readTM struct {
+		Authorization []map[string]any `json:"authorization"`
+	}
+	require.NoError(t, json.Unmarshal(readW2.Body.Bytes(), &readTM))
 	updatePayload := map[string]any{
-		"name":        tm.Name,
-		"description": "Updated by writer",
+		"name":          tm.Name,
+		"description":   "Updated by writer",
+		"authorization": readTM.Authorization,
 	}
 
 	updateBody2, _ := json.Marshal(updatePayload)

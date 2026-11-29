@@ -38,12 +38,6 @@ func TestValidateAndParseRequest(t *testing.T) {
 		Operation:        "POST",
 	}
 
-	testConfigWithOwner := ValidationConfig{
-		ProhibitedFields: []string{"id", "created_at"},
-		AllowOwnerField:  true,
-		Operation:        "PUT",
-	}
-
 	t.Run("Valid Request", func(t *testing.T) {
 		requestBody := map[string]any{
 			"name":        "Test Name",
@@ -107,18 +101,21 @@ func TestValidateAndParseRequest(t *testing.T) {
 		assert.Contains(t, err.Error(), "set by the server")
 	})
 
-	t.Run("Owner Allowed in PUT", func(t *testing.T) {
-		requestBody := map[string]any{
-			"name":  "Updated Name",
-			"owner": "newowner@example.com",
+	t.Run("Owner And Security Reviewer Rejected In Threat Model PUT", func(t *testing.T) {
+		for _, field := range []string{"owner", "security_reviewer"} {
+			requestBody := map[string]any{
+				"name": "Updated Name",
+				field:  "someone@example.com",
+			}
+
+			c, _ := createTestContext(requestBody)
+			result, err := ValidateAndParseRequest[TestUpdateRequest](c, ValidationConfigs["threat_model_update"])
+
+			assert.Nil(t, result, field)
+			require.Error(t, err, field)
+			assert.Contains(t, err.Error(), "Field '"+field+"' is not allowed in PUT requests")
+			assert.Contains(t, err.Error(), "PATCH")
 		}
-
-		c, _ := createTestContext(requestBody)
-		result, err := ValidateAndParseRequest[TestUpdateRequest](c, testConfigWithOwner)
-
-		require.NoError(t, err)
-		assert.Equal(t, "Updated Name", result.Name)
-		assert.Equal(t, "newowner@example.com", result.Owner)
 	})
 
 	t.Run("Invalid JSON", func(t *testing.T) {
@@ -148,7 +145,7 @@ func TestFieldErrorMessages(t *testing.T) {
 		{
 			field:     "owner",
 			operation: "put",
-			expected:  "Owner can only be changed by the current owner.",
+			expected:  "Use PATCH /threat_models/{id} with an owner operation or the ownership transfer endpoints to change the owner.",
 		},
 		{
 			field:     "id",
@@ -177,7 +174,6 @@ func TestValidationConfigs(t *testing.T) {
 		assert.Contains(t, config.ProhibitedFields, "owner")
 		assert.Contains(t, config.ProhibitedFields, "id")
 		assert.Equal(t, "POST", config.Operation)
-		assert.False(t, config.AllowOwnerField)
 	})
 
 	t.Run("Get Non-Existing Config", func(t *testing.T) {
@@ -186,10 +182,11 @@ func TestValidationConfigs(t *testing.T) {
 		assert.Empty(t, config.ProhibitedFields)
 	})
 
-	t.Run("Threat Model Update Allows Owner", func(t *testing.T) {
+	t.Run("Threat Model Update Prohibits Owner And Security Reviewer", func(t *testing.T) {
 		config, exists := GetValidationConfig("threat_model_update")
 		assert.True(t, exists)
-		assert.True(t, config.AllowOwnerField)
+		assert.Contains(t, config.ProhibitedFields, "owner")
+		assert.Contains(t, config.ProhibitedFields, "security_reviewer")
 		assert.Equal(t, "PUT", config.Operation)
 	})
 }

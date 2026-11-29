@@ -195,7 +195,8 @@ func TestFieldErrorMessagesEnhanced(t *testing.T) {
 		contains  string
 	}{
 		{"owner", "post", "set automatically to the authenticated user"},
-		{"owner", "put", "can only be changed by the current owner"},
+		{"owner", "put", "Use PATCH"},
+		{"security_reviewer", "put", "Use PATCH"},
 		{"id", "post", "read-only and set by the server"},
 		{"created_at", "post", "set by the server"},
 	}
