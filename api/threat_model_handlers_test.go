@@ -826,9 +826,16 @@ func TestReadWriteDeletePermissions(t *testing.T) {
 	// Writer should be able to update description only
 	// Note: Don't include 'owner' field - that would trigger owner-change check
 	// Only include fields from ThreatModelInput schema: name, description, etc.
+	// PUT replaces the ACL, so the writer sends back the ACL it read; omitting
+	// it would clear the ACL, which requires owner (#1268).
+	var readTM struct {
+		Authorization []map[string]any `json:"authorization"`
+	}
+	require.NoError(t, json.Unmarshal(readW2.Body.Bytes(), &readTM))
 	updatePayload := map[string]any{
-		"name":        tm.Name,
-		"description": "Updated by writer",
+		"name":          tm.Name,
+		"description":   "Updated by writer",
+		"authorization": readTM.Authorization,
 	}
 
 	updateBody2, _ := json.Marshal(updatePayload)

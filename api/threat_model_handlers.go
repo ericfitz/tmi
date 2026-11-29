@@ -521,7 +521,10 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 	// this route. The owner-change check below is a stricter business rule
 	// that the route-level gate cannot express, so it remains in the handler.
 	ownerChanging := updatedTM.Owner.ProviderId != "" && updatedTM.Owner.ProviderId != tm.Owner.ProviderId
-	authChanging := (len(derefAuthSlice(updatedTM.Authorization)) > 0) && (!authorizationEqual(derefAuthSlice(updatedTM.Authorization), derefAuthSlice(tm.Authorization)))
+	// Any difference from the stored ACL is an authorization change, including
+	// clearing it: PUT replaces the ACL, so an omitted or empty authorization
+	// deletes every entry and must require owner (#1268).
+	authChanging := !authorizationEqual(derefAuthSlice(updatedTM.Authorization), derefAuthSlice(tm.Authorization))
 
 	if ownerChanging || authChanging {
 		hasOwnerAccess, err := CheckResourceAccessFromContext(c, user, tm, RoleOwner)
@@ -1116,22 +1119,32 @@ func convertOperationsToJSONPatch(operations []PatchOperation) ([]byte, error) {
 	return json.Marshal(operations)
 }
 
-// authorizationEqual checks if two authorization arrays are equal
+// authorizationSubjectKey identifies an ACL subject by principal type,
+// provider and provider_id, so a changed provider or principal type counts as
+// a different subject (#1268).
+type authorizationSubjectKey struct {
+	principalType AuthorizationPrincipalType
+	provider      string
+	providerID    string
+}
+
+// authorizationEqual reports whether two ACLs grant the same roles to the
+// same subjects. Response-only fields (display_name, email) are ignored.
 func authorizationEqual(a, b []Authorization) bool {
 	if len(a) != len(b) {
 		return false
 	}
 
 	// Create maps for easier comparison
-	mapA := make(map[string]AuthorizationRole)
-	mapB := make(map[string]AuthorizationRole)
+	mapA := make(map[authorizationSubjectKey]AuthorizationRole)
+	mapB := make(map[authorizationSubjectKey]AuthorizationRole)
 
 	for _, auth := range a {
-		mapA[auth.ProviderId] = auth.Role
+		mapA[authorizationSubjectKey{auth.PrincipalType, auth.Provider, auth.ProviderId}] = auth.Role
 	}
 
 	for _, auth := range b {
-		mapB[auth.ProviderId] = auth.Role
+		mapB[authorizationSubjectKey{auth.PrincipalType, auth.Provider, auth.ProviderId}] = auth.Role
 	}
 
 	// Check if all entries in mapA exist with same role in mapB

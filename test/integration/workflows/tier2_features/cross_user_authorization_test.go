@@ -310,19 +310,56 @@ func TestRoleBasedAccessControl(t *testing.T) {
 	})
 
 	t.Run("Writer_Can_PUT", func(t *testing.T) {
-		// Writer can update non-authorization fields; including authorization
-		// would be rejected because only the owner can change ownership/authorization
+		// Writer can update non-authorization fields. PUT replaces the ACL, so
+		// the writer sends back the ACL it read unchanged; omitting it would
+		// clear the ACL, which only the owner may do (#1268).
+		getResp, err := bobClient.Do(framework.Request{
+			Method: "GET",
+			Path:   "/threat_models/" + tmID,
+		})
+		framework.AssertNoError(t, err, "GET failed")
+		framework.AssertStatusOK(t, getResp)
+		var current struct {
+			Authorization []map[string]interface{} `json:"authorization"`
+		}
+		if err := json.Unmarshal(getResp.Body, &current); err != nil {
+			t.Fatalf("Failed to parse threat model: %v", err)
+		}
+
 		resp, err := bobClient.Do(framework.Request{
 			Method: "PUT",
 			Path:   "/threat_models/" + tmID,
 			Body: map[string]interface{}{
-				"name":        "RBAC Test TM - Updated by Writer",
-				"description": "Bob updated this as a writer",
+				"name":          "RBAC Test TM - Updated by Writer",
+				"description":   "Bob updated this as a writer",
+				"authorization": current.Authorization,
 			},
 		})
 		framework.AssertNoError(t, err, "Request failed")
 		framework.AssertStatusOK(t, resp)
 		t.Logf("Bob (writer) can PUT (update) the threat model")
+	})
+
+	t.Run("Writer_Cannot_Clear_ACL_Via_PUT", func(t *testing.T) {
+		// Regression for #1268: a writer PUT without authorization used to
+		// skip the owner check and delete every ACL entry.
+		resp, err := bobClient.Do(framework.Request{
+			Method: "PUT",
+			Path:   "/threat_models/" + tmID,
+			Body: map[string]interface{}{
+				"name": "RBAC Test TM - ACL wipe attempt",
+			},
+		})
+		framework.AssertNoError(t, err, "Request failed")
+		framework.AssertStatusCode(t, resp, 403)
+
+		getResp, err := bobClient.Do(framework.Request{
+			Method: "GET",
+			Path:   "/threat_models/" + tmID,
+		})
+		framework.AssertNoError(t, err, "GET failed")
+		framework.AssertStatusOK(t, getResp)
+		t.Logf("Bob (writer) denied clearing the ACL and still has access")
 	})
 
 	t.Run("Writer_Cannot_DELETE", func(t *testing.T) {
