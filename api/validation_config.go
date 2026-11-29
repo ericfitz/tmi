@@ -31,8 +31,12 @@ var fieldErrorRegistry = &FieldErrorRegistry{
 	messages: map[string]string{
 		// Owner field messages
 		"owner_post": "The owner field is set automatically to the authenticated user during creation.",
-		"owner_put":  "Owner can only be changed by the current owner.",
+		"owner_put":  "Use PATCH /threat_models/{id} with an owner operation or the ownership transfer endpoints to change the owner.",
 		"owner":      "The owner field is managed automatically by the system.",
+
+		// Security reviewer messages
+		"security_reviewer_put": "Use PATCH /threat_models/{id} with a security_reviewer operation to change the security reviewer.",
+		"security_reviewer":     "The security reviewer cannot be set through this operation.",
 
 		// ID and timestamp messages
 		"id":          "The ID is read-only and set by the server.",
@@ -70,14 +74,13 @@ var ValidationConfigs = map[string]ValidationConfig{
 
 	"threat_model_update": {
 		ProhibitedFields: []string{
-			"id", "created_at", "modified_at", "created_by",
+			"id", "created_at", "modified_at", "created_by", "owner", "security_reviewer",
 			"diagrams", "documents", "threats", "sourceCode", "alias",
 		},
 		CustomValidators: CommonValidators.GetValidators([]string{
 			"authorization", "email_format", "no_html_injection", "string_length",
 		}),
-		AllowOwnerField: true,
-		Operation:       "PUT",
+		Operation: "PUT",
 	},
 
 	// Diagram endpoints

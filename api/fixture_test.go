@@ -221,13 +221,12 @@ func TestThreatModelCustomAuthRules(t *testing.T) {
 	// Create a PUT request with duplicate authorization subjects
 	duplicateAuth := fmt.Sprintf(`{
 		"name": "Updated Threat Model",
-		"owner": "%s",
 		"threat_model_framework": "STRIDE",
 		"authorization": [
 			{"principal_type": "user", "provider": "test", "provider_id": "%s", "role": "writer"},
 			{"principal_type": "user", "provider": "test", "provider_id": "%s", "role": "reader"}
 		]
-	}`, TestFixtures.OwnerUser, TestFixtures.WriterUser, TestFixtures.WriterUser)
+	}`, TestFixtures.WriterUser, TestFixtures.WriterUser)
 
 	req, _ = http.NewRequest("PUT", "/threat_models/"+threatModelID, strings.NewReader(duplicateAuth))
 	req.Header.Set("Content-Type", "application/json")
@@ -235,8 +234,7 @@ func TestThreatModelCustomAuthRules(t *testing.T) {
 	ownerRouter.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code, "Request with duplicate subjects should be rejected")
 
-	// Test 2: Owner change should preserve original owner with owner role
-	// Create a PUT request changing the owner
+	// Test 2: PUT cannot change the owner (#1287); ownership transfer is PATCH only (Test 3)
 	newOwner := "new-owner@example.com"
 
 	// Initialize fresh fixtures for the next test
@@ -259,12 +257,11 @@ func TestThreatModelCustomAuthRules(t *testing.T) {
 	w = httptest.NewRecorder()
 	ownerRouter.ServeHTTP(w, req)
 	t.Logf("PUT Response Code: %d, Body: %s", w.Code, w.Body.String())
-	assert.Equal(t, http.StatusOK, w.Code, "Owner change request should succeed")
+	assert.Equal(t, http.StatusBadRequest, w.Code, "Owner field in PUT should be rejected")
 
-	// Check that the original owner is still in the authorization list with owner role
 	tm, err := ThreatModelStore.Get(threatModelID)
 	assert.NoError(t, err)
-	assert.Equal(t, newOwner, tm.Owner.ProviderId, "Owner should be changed to the new owner")
+	assert.Equal(t, TestFixtures.OwnerUser, tm.Owner.ProviderId, "Owner must be unchanged after rejected PUT")
 
 	originalOwnerFound := false
 	for _, auth := range derefAuthSlice(tm.Authorization) {

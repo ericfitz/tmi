@@ -382,15 +382,17 @@ func updateThreatModelInStore(c *gin.Context, id string, tm ThreatModel, bodyVer
 }
 
 func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
-	// Define allowed fields for PUT requests - excludes calculated and read-only fields
+	// Define allowed fields for PUT requests - excludes calculated and read-only fields.
+	// owner and security_reviewer are deliberately absent (#1287): they are
+	// also in ProhibitedFields, and the handler always keeps the stored values.
+	// Ownership changes go through PATCH /owner or the transfer endpoints;
+	// reviewer changes go through PATCH /security_reviewer.
 	// Per OpenAPI spec (ThreatModelInput), only 'name' is required
 	type UpdateThreatModelRequest struct {
 		Name                 string          `json:"name" binding:"required"`
 		Description          *string         `json:"description,omitempty"`
-		Owner                *string         `json:"owner,omitempty"` // Optional: if not provided, preserves existing owner
 		ThreatModelFramework *string         `json:"threat_model_framework,omitempty"`
 		IssueUri             *string         `json:"issue_uri,omitempty"`
-		SecurityReviewer     *User           `json:"security_reviewer,omitempty"`
 		Authorization        []Authorization `json:"authorization,omitempty"`
 		Metadata             *[]Metadata     `json:"metadata,omitempty"`
 		// Version is the optimistic-locking expected version (T14 / #385).
@@ -469,18 +471,8 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 	}
 
 	// PUT semantics: full replacement from request (omitted fields are cleared)
-	// Exception: owner is preserved if not provided (server-managed identity field)
-
-	owner := tm.Owner // Preserve existing owner by default
-	if request.Owner != nil && *request.Owner != "" {
-		owner = User{
-			PrincipalType: UserPrincipalTypeUser,
-			Provider:      "tmi", // TODO: Get provider from auth context
-			ProviderId:    *request.Owner,
-			DisplayName:   *request.Owner,
-			Email:         openapi_types.Email(*request.Owner),
-		}
-	}
+	// Exception: owner and security reviewer are server-managed identity fields
+	// and always keep their stored values (#1287).
 
 	// Use framework from request; empty string will be defaulted by store
 	framework, err := frameworkFromRequest(request.ThreatModelFramework)
@@ -491,16 +483,11 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 
 	// Build full threat model from request (PUT = full replacement)
 	updatedTM := ThreatModel{
-		Id:          &uuid,
-		Name:        request.Name,
-		Description: request.Description,
-		Owner:       owner,
-		SecurityReviewer: func() *User {
-			if request.SecurityReviewer != nil {
-				return request.SecurityReviewer
-			}
-			return tm.SecurityReviewer
-		}(),
+		Id:                   &uuid,
+		Name:                 request.Name,
+		Description:          request.Description,
+		Owner:                tm.Owner,
+		SecurityReviewer:     tm.SecurityReviewer,
 		ThreatModelFramework: framework,
 		IssueUri:             request.IssueUri,
 		IsConfidential:       tm.IsConfidential,      // Immutable after creation
@@ -518,15 +505,14 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 	}
 
 	// AuthzMiddleware (#341/#365) has already enforced ownership=writer on
-	// this route. The owner-change check below is a stricter business rule
-	// that the route-level gate cannot express, so it remains in the handler.
-	ownerChanging := updatedTM.Owner.ProviderId != "" && updatedTM.Owner.ProviderId != tm.Owner.ProviderId
+	// this route. The authorization-change check below is a stricter business
+	// rule that the route-level gate cannot express, so it remains in the handler.
 	// Any difference from the stored ACL is an authorization change, including
 	// clearing it: PUT replaces the ACL, so an omitted or empty authorization
 	// deletes every entry and must require owner (#1268).
 	authChanging := !authorizationEqual(derefAuthSlice(updatedTM.Authorization), derefAuthSlice(tm.Authorization))
 
-	if ownerChanging || authChanging {
+	if authChanging {
 		hasOwnerAccess, err := CheckResourceAccessFromContext(c, user, tm, RoleOwner)
 		if err != nil {
 			HandleRequestError(c, err)
@@ -554,9 +540,9 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 		}
 	}
 
-	// Apply business rules (ownership transfer, security reviewer protection)
-	securityReviewerChanging := !securityReviewerEqual(tm.SecurityReviewer, updatedTM.SecurityReviewer)
-	if err := h.applyThreatModelBusinessRules(&updatedTM, tm, ownerChanging, securityReviewerChanging); err != nil {
+	// Apply business rules. Owner and reviewer never change in PUT, so only
+	// security reviewer protection can apply here.
+	if err := h.applyThreatModelBusinessRules(&updatedTM, tm, false, false); err != nil {
 		HandleRequestError(c, err)
 		return
 	}

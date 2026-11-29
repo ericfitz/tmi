@@ -152,3 +152,52 @@ func TestUpdateThreatModel_OwnerCanClearACL(t *testing.T) {
 		assert.NotEqual(t, TestFixtures.ReaderUser, a.ProviderId, "reader entry should be cleared")
 	}
 }
+
+// TestUpdateThreatModel_RejectsOwnerAndSecurityReviewer is a regression test
+// for #1287: the PUT handler decoded owner and security_reviewer although the
+// spec forbids them, so a writer could name themselves security reviewer and
+// have the business rules grant them owner after the owner check. Both fields
+// are now rejected with 400 and nothing is stored.
+func TestUpdateThreatModel_RejectsOwnerAndSecurityReviewer(t *testing.T) {
+	cases := map[string]struct {
+		role  Role
+		user  string
+		field string
+		value any
+	}{
+		"writer_security_reviewer_self": {RoleWriter, TestFixtures.WriterUser, "security_reviewer", map[string]any{
+			"principal_type": "user", "provider": "test", "provider_id": TestFixtures.WriterUser,
+			"display_name": "Writer", "email": TestFixtures.WriterUser,
+		}},
+		"writer_owner": {RoleWriter, TestFixtures.WriterUser, "owner", TestFixtures.WriterUser},
+		"owner_owner":  {RoleOwner, TestFixtures.OwnerUser, "owner", TestFixtures.WriterUser},
+		"owner_reviewer": {RoleOwner, TestFixtures.OwnerUser, "security_reviewer", map[string]any{
+			"principal_type": "user", "provider": "test", "provider_id": TestFixtures.WriterUser,
+			"display_name": "Writer", "email": TestFixtures.WriterUser,
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			InitTestFixtures()
+			before, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)
+			require.NoError(t, err)
+
+			payload := basePutPayload()
+			payload["authorization"] = fixtureACLPayload(nil)
+			payload[tc.field] = tc.value
+			w := putThreatModelAs(t, tc.user, tc.role, payload)
+			assert.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+			// The 400 must come from the prohibited-field check, not from some
+			// unrelated validation failure in the field's value.
+			assert.Contains(t, w.Body.String(), "Field '"+tc.field+"' is not allowed in PUT requests")
+
+			after, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)
+			require.NoError(t, err)
+			assert.Equal(t, before.Owner, after.Owner)
+			assert.Equal(t, before.SecurityReviewer, after.SecurityReviewer)
+			assert.Equal(t, before.Name, after.Name)
+			assert.Equal(t, derefAuthSlice(before.Authorization), derefAuthSlice(after.Authorization))
+			requireFixtureACLUnchanged(t)
+		})
+	}
+}

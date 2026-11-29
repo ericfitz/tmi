@@ -41,7 +41,6 @@ func TestUpdateThreatModel(t *testing.T) {
 	// Create a simplified update payload - note: we don't include 'id' as it's read-only
 	updatePayload := map[string]any{
 		"name":                   "Updated Name",
-		"owner":                  TestFixtures.OwnerUser,
 		"threat_model_framework": "STRIDE",
 		"authorization": []map[string]any{
 			{
@@ -86,8 +85,9 @@ func TestUpdateThreatModel(t *testing.T) {
 	assert.Equal(t, "Updated Name", tm.Name, "Name should be updated")
 }
 
-// TestUpdateTMOwnershipPreservesOriginalOwner validates that the original owner is preserved
-// when ownership changes
+// TestUpdateTMOwnershipPreservesOriginalOwner validates that a PUT carrying a new owner is
+// rejected (#1287) and the original owner and ACL are preserved. Ownership transfer with
+// original-owner preservation is covered through PATCH (TestOwnershipTransferViaPatching).
 func TestUpdateTMOwnershipPreservesOriginalOwner(t *testing.T) {
 	// Initialize test fixtures
 	InitTestFixtures()
@@ -157,12 +157,12 @@ func TestUpdateTMOwnershipPreservesOriginalOwner(t *testing.T) {
 	t.Logf("Response body: %s", w.Body.String())
 
 	// Verify response
-	assert.Equal(t, http.StatusOK, w.Code, "Owner change request should succeed")
+	assert.Equal(t, http.StatusBadRequest, w.Code, "Owner field in PUT should be rejected")
 
-	// Verify the owner was changed
+	// Verify the owner was not changed
 	tm, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)
 	require.NoError(t, err)
-	assert.Equal(t, newOwner, tm.Owner.ProviderId, "Owner should be updated to the new owner")
+	assert.Equal(t, TestFixtures.OwnerUser, tm.Owner.ProviderId, "Owner must be unchanged")
 
 	// Check that the original owner was preserved in authorization
 	originalOwnerFound := false
@@ -201,7 +201,6 @@ func TestTMDuplicateSubjectsRejection(t *testing.T) {
 	// Create an update payload with duplicate subjects - note: we don't include 'id' as it's read-only
 	updatePayload := map[string]any{
 		"name":                   "Updated Name",
-		"owner":                  TestFixtures.OwnerUser,
 		"threat_model_framework": "STRIDE", // Required field
 		"authorization": []map[string]any{
 			{
@@ -296,9 +295,11 @@ func TestSecurityReviewerAutoAddOnCreate(t *testing.T) {
 	assert.True(t, reviewerFound, "Security reviewer should be in the authorization list")
 }
 
-// TestSecurityReviewerAutoAddOnPUT validates that assigning a security reviewer
-// via PUT automatically adds them to the authorization list with owner role.
-func TestSecurityReviewerAutoAddOnPUT(t *testing.T) {
+// TestSecurityReviewerAutoAddOnPATCH validates that assigning a security reviewer
+// via PATCH automatically adds them to the authorization list with owner role.
+// (PUT no longer accepts security_reviewer, #1287; see
+// TestUpdateThreatModel_RejectsOwnerAndSecurityReviewer.)
+func TestSecurityReviewerAutoAddOnPATCH(t *testing.T) {
 	InitTestFixtures()
 
 	gin.SetMode(gin.TestMode)
@@ -309,37 +310,34 @@ func TestSecurityReviewerAutoAddOnPUT(t *testing.T) {
 		c.Set("userProvider", "test")
 		c.Set("userIdP", "test")
 		c.Set("userRole", RoleOwner)
+		c.Set("tmiIsSecurityReviewer", true) // only reviewers may set /security_reviewer
 		c.Next()
 	})
 	handler := NewThreatModelHandler(NewWebSocketHubForTests())
-	router.PUT("/threat_models/:threat_model_id", handler.UpdateThreatModel)
+	router.PATCH("/threat_models/:threat_model_id", handler.PatchThreatModel)
 
 	reviewerEmail := "new-reviewer@example.com"
-	updatePayload := map[string]any{
-		"name": "Updated TM",
-		"security_reviewer": map[string]any{
-			"principal_type": "user",
-			"provider":       "tmi",
-			"provider_id":    reviewerEmail,
-			"email":          reviewerEmail,
-		},
-		"authorization": []map[string]any{
-			{
+	patchOps := []map[string]any{
+		{
+			"op":   "replace",
+			"path": "/security_reviewer",
+			"value": map[string]any{
 				"principal_type": "user",
 				"provider":       "tmi",
-				"provider_id":    TestFixtures.OwnerUser,
-				"role":           "owner",
+				"provider_id":    reviewerEmail,
+				"display_name":   "Reviewer",
+				"email":          reviewerEmail,
 			},
 		},
 	}
 
-	jsonData, _ := json.Marshal(updatePayload)
-	req, _ := http.NewRequest("PUT", "/threat_models/"+TestFixtures.ThreatModelID, bytes.NewBuffer(jsonData))
+	body, _ := json.Marshal(patchOps)
+	req, _ := http.NewRequest("PATCH", "/threat_models/"+TestFixtures.ThreatModelID, bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code, "PUT should succeed")
+	assert.Equal(t, http.StatusOK, w.Code, "PATCH should succeed: %s", w.Body.String())
 
 	// Verify from the store (avoids response serialization issues with in-memory store)
 	storedTM, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)
@@ -635,39 +633,48 @@ func TestSecurityReviewerChangeAllowsOldReviewerRemoval(t *testing.T) {
 		c.Set("userProvider", "test")
 		c.Set("userIdP", "test")
 		c.Set("userRole", RoleOwner)
+		c.Set("tmiIsSecurityReviewer", true) // only reviewers may set /security_reviewer
 		c.Next()
 	})
 	handler := NewThreatModelHandler(NewWebSocketHubForTests())
-	router.PUT("/threat_models/:threat_model_id", handler.UpdateThreatModel)
+	router.PATCH("/threat_models/:threat_model_id", handler.PatchThreatModel)
 
-	// Change security reviewer to new user, old reviewer NOT in authorization list
-	updatePayload := map[string]any{
-		"name": "Updated TM",
-		"security_reviewer": map[string]any{
-			"principal_type": "user",
-			"provider":       "tmi",
-			"provider_id":    newReviewerEmail,
-			"email":          newReviewerEmail,
-		},
-		"authorization": []map[string]any{
-			{
+	// Change security reviewer to new user and drop the old reviewer from the
+	// authorization list in the same PATCH. The new reviewer is auto-added by the business rule.
+	patchOps := []map[string]any{
+		{
+			"op":   "replace",
+			"path": "/security_reviewer",
+			"value": map[string]any{
 				"principal_type": "user",
 				"provider":       "tmi",
-				"provider_id":    TestFixtures.OwnerUser,
-				"role":           "owner",
+				"provider_id":    newReviewerEmail,
+				"display_name":   "Reviewer",
+				"email":          newReviewerEmail,
 			},
-			// Old reviewer NOT in list — but that's OK because reviewer is changing
-			// New reviewer will be auto-added by the business rule
+		},
+		{
+			"op":   "replace",
+			"path": "/authorization",
+			"value": []map[string]any{
+				{
+					"principal_type": "user",
+					"provider":       "tmi",
+					"provider_id":    TestFixtures.OwnerUser,
+					"role":           "owner",
+				},
+				// Old reviewer NOT in list: fine because the reviewer is changing
+			},
 		},
 	}
 
-	jsonData, _ := json.Marshal(updatePayload)
-	req, _ := http.NewRequest("PUT", "/threat_models/"+TestFixtures.ThreatModelID, bytes.NewBuffer(jsonData))
+	body, _ := json.Marshal(patchOps)
+	req, _ := http.NewRequest("PATCH", "/threat_models/"+TestFixtures.ThreatModelID, bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusOK, w.Code, "Changing security reviewer should succeed")
+	assert.Equal(t, http.StatusOK, w.Code, "Changing security reviewer should succeed: %s", w.Body.String())
 
 	// Verify from store (avoids response serialization issues with in-memory store)
 	storedTM, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)

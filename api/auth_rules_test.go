@@ -13,9 +13,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestOwnerCanChangeOwner verifies that a user with owner role can change
-// the owner field and the original owner is preserved with owner role
-func TestOwnerCanChangeOwner(t *testing.T) {
+// TestOwnerCannotChangeOwnerViaPUT verifies that even the owner cannot change
+// the owner through PUT (#1287). Ownership transfer is PATCH /owner (see
+// TestOwnershipTransferViaPatching) or the transfer endpoints.
+func TestOwnerCannotChangeOwnerViaPUT(t *testing.T) {
 	// Initialize test fixtures
 	InitTestFixtures()
 
@@ -89,27 +90,17 @@ func TestOwnerCanChangeOwner(t *testing.T) {
 	t.Logf("Response status: %d", w.Code)
 	t.Logf("Response body: %s", w.Body.String())
 
-	// Verify response
-	assert.Equal(t, http.StatusOK, w.Code, "Owner should be able to change owner field")
+	// Verify the owner field is rejected and nothing changed
+	assert.Equal(t, http.StatusBadRequest, w.Code, "Owner field in PUT should be rejected")
 
-	// Verify the owner was changed
 	updatedTM, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)
 	require.NoError(t, err)
-	assert.Equal(t, newOwner, updatedTM.Owner.ProviderId, "Owner field should be updated to the new owner")
-
-	// Check that the original owner was preserved in authorization with owner role
-	originalOwnerFound := false
-	for _, auth := range derefAuthSlice(updatedTM.Authorization) {
-		if auth.ProviderId == origTM.Owner.ProviderId {
-			originalOwnerFound = true
-			assert.Equal(t, RoleOwner, auth.Role, "Original owner should have owner role")
-			break
-		}
-	}
-	assert.True(t, originalOwnerFound, "Original owner should be preserved in authorization")
+	assert.Equal(t, origTM.Owner, updatedTM.Owner, "Owner must be unchanged after rejected PUT")
+	assert.Equal(t, origTM.Name, updatedTM.Name, "Rejected PUT must not modify the threat model")
 }
 
 // TestWriterCannotChangeOwner verifies that a user with writer role cannot change the owner field
+// (PUT rejects the field outright since #1287)
 func TestWriterCannotChangeOwner(t *testing.T) {
 	// Initialize test fixtures
 	InitTestFixtures()
@@ -155,8 +146,8 @@ func TestWriterCannotChangeOwner(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	// Verify response shows a forbidden error
-	assert.Equal(t, http.StatusForbidden, w.Code, "Writer should not be able to change owner field")
+	// Verify the owner field is rejected
+	assert.Equal(t, http.StatusBadRequest, w.Code, "Writer should not be able to change owner field")
 
 	// Verify the owner was not changed
 	updatedTM, err := ThreatModelStore.Get(TestFixtures.ThreatModelID)

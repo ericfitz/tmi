@@ -15,8 +15,6 @@ type ValidationConfig struct {
 	ProhibitedFields []string
 	// CustomValidators are additional validation functions to run
 	CustomValidators []ValidatorFunc
-	// AllowOwnerField permits the owner field (for PUT operations)
-	AllowOwnerField bool
 	// Operation type for context-specific error messages
 	Operation string
 }
@@ -56,11 +54,6 @@ func ValidateAndParseRequest[T any](c *gin.Context, config ValidationConfig) (*T
 // validateProhibitedFields checks for fields that shouldn't be set
 func validateProhibitedFields(rawRequest map[string]any, config ValidationConfig) error {
 	for _, field := range config.ProhibitedFields {
-		// Skip owner field check if explicitly allowed
-		if field == "owner" && config.AllowOwnerField {
-			continue
-		}
-
 		if _, exists := rawRequest[field]; exists {
 			message := GetFieldErrorMessage(field, config.Operation)
 			return InvalidInputError(fmt.Sprintf(
