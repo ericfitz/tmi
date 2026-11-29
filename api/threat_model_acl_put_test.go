@@ -159,6 +159,9 @@ func TestUpdateThreatModel_OwnerCanClearACL(t *testing.T) {
 // have the business rules grant them owner after the owner check. Both fields
 // are now rejected with 400 and nothing is stored.
 func TestUpdateThreatModel_RejectsOwnerAndSecurityReviewer(t *testing.T) {
+	// The case table reads TestFixtures, so initialize it first; otherwise an
+	// isolated run builds the table from empty user names.
+	InitTestFixtures()
 	cases := map[string]struct {
 		role  Role
 		user  string

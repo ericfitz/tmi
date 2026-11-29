@@ -1036,3 +1036,119 @@ func TestAuthorizationRevocation(t *testing.T) {
 
 	t.Log("All authorization revocation tests completed successfully")
 }
+
+// TestWriterEditsWithAutoAddedGroups covers the tmi-ux write path after #1268:
+// a writer edits a threat model whose ACL still holds the server-added groups
+// (security-reviewers, tmi-automation). PATCH /name and a GET-then-PUT echo of
+// the unchanged ACL must both succeed; the stricter ACL comparison must not
+// see the enriched stored entries as a change.
+func TestWriterEditsWithAutoAddedGroups(t *testing.T) {
+	if os.Getenv("INTEGRATION_TESTS") != "true" {
+		t.Skip("Skipping integration test (set INTEGRATION_TESTS=true to run)")
+	}
+
+	serverURL := os.Getenv("TMI_SERVER_URL")
+	if serverURL == "" {
+		serverURL = "http://localhost:8080"
+	}
+
+	if err := framework.EnsureOAuthStubRunning(); err != nil {
+		t.Fatalf("OAuth stub not running: %v\nPlease run: make start-oauth-stub", err)
+	}
+
+	aliceID := framework.UniqueUserID()
+	bobID := framework.UniqueUserID()
+	aliceTokens, err := framework.AuthenticateUser(aliceID)
+	framework.AssertNoError(t, err, "Alice authentication failed")
+	bobTokens, err := framework.AuthenticateUser(bobID)
+	framework.AssertNoError(t, err, "Bob authentication failed")
+	aliceClient, err := framework.NewClient(serverURL, aliceTokens)
+	framework.AssertNoError(t, err, "Failed to create Alice client")
+	bobClient, err := framework.NewClient(serverURL, bobTokens)
+	framework.AssertNoError(t, err, "Failed to create Bob client")
+
+	resp, err := aliceClient.Do(framework.Request{
+		Method: "POST",
+		Path:   "/threat_models",
+		Body:   framework.NewThreatModelFixture().WithName("Auto Groups Writer TM"),
+	})
+	framework.AssertNoError(t, err, "Alice failed to create threat model")
+	framework.AssertStatusCreated(t, resp)
+	tmID := framework.ExtractID(t, resp, "id")
+	defer func() {
+		_, _ = aliceClient.Do(framework.Request{Method: "DELETE", Path: "/threat_models/" + tmID})
+	}()
+
+	// Add Bob as writer with a JSON Patch "add", which keeps the
+	// server-added group entries in the ACL.
+	resp, err = aliceClient.Do(framework.Request{
+		Method: "PATCH",
+		Path:   "/threat_models/" + tmID,
+		Body: []map[string]interface{}{{
+			"op":   "add",
+			"path": "/authorization/-",
+			"value": map[string]interface{}{
+				"principal_type": "user",
+				"provider":       "tmi",
+				"provider_id":    bobID + "@tmi.local",
+				"role":           "writer",
+			},
+		}},
+	})
+	framework.AssertNoError(t, err, "Failed to add Bob as writer")
+	framework.AssertStatusOK(t, resp)
+
+	readACL := func(t *testing.T) []map[string]interface{} {
+		t.Helper()
+		r, err := bobClient.Do(framework.Request{Method: "GET", Path: "/threat_models/" + tmID})
+		framework.AssertNoError(t, err, "GET failed")
+		framework.AssertStatusOK(t, r)
+		var tm struct {
+			Authorization []map[string]interface{} `json:"authorization"`
+		}
+		if err := json.Unmarshal(r.Body, &tm); err != nil {
+			t.Fatalf("Failed to parse threat model: %v", err)
+		}
+		return tm.Authorization
+	}
+
+	before := readACL(t)
+	groups := 0
+	for _, a := range before {
+		if a["principal_type"] == "group" {
+			groups++
+		}
+	}
+	if groups == 0 {
+		t.Fatalf("expected server-added group entries in the ACL, got %v", before)
+	}
+
+	t.Run("Writer_PATCH_Name", func(t *testing.T) {
+		r, err := bobClient.Do(framework.Request{
+			Method: "PATCH",
+			Path:   "/threat_models/" + tmID,
+			Body: []map[string]interface{}{{
+				"op": "replace", "path": "/name", "value": "Renamed by writer via PATCH",
+			}},
+		})
+		framework.AssertNoError(t, err, "PATCH failed")
+		framework.AssertStatusOK(t, r)
+	})
+
+	t.Run("Writer_PUT_Echo", func(t *testing.T) {
+		r, err := bobClient.Do(framework.Request{
+			Method: "PUT",
+			Path:   "/threat_models/" + tmID,
+			Body: map[string]interface{}{
+				"name":          "Renamed by writer via PUT",
+				"authorization": readACL(t),
+			},
+		})
+		framework.AssertNoError(t, err, "PUT failed")
+		framework.AssertStatusOK(t, r)
+	})
+
+	if after := readACL(t); len(after) != len(before) {
+		t.Fatalf("ACL changed by writer edits: before %d entries, after %d", len(before), len(after))
+	}
+}
