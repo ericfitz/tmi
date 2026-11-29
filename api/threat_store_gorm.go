@@ -219,18 +219,19 @@ func (s *GormThreatRepository) update(ctx context.Context, threat *Threat, expec
 		return 0, err
 	}
 
-	// Save metadata to separate table
-	var threatMetadata []Metadata
-	if threat.Metadata != nil {
-		threatMetadata = *threat.Metadata
-	}
-	if err := s.saveMetadata(ctx, threat.Id.String(), threatMetadata); err != nil {
-		logger.Error("Failed to save metadata for threat %s: %v", threat.Id, err)
-	}
+	// Metadata present in the body (even an empty array) replaces the stored
+	// set; omitted metadata leaves it untouched (tmi-ux#1076). Either way the
+	// threat ends up carrying its current metadata for the response and cache.
+	s.syncUpdatedThreatMetadata(s.db.WithContext(ctx), threat)
 
-	// Update cache
+	// Update cache. A threat whose metadata could not be loaded is evicted
+	// instead, so a later Get does not serve it without its metadata.
 	if s.cache != nil {
-		if cacheErr := s.cache.CacheThreat(ctx, threat); cacheErr != nil {
+		if threat.Metadata == nil {
+			if cacheErr := s.cache.InvalidateEntity(ctx, "threat", threat.Id.String()); cacheErr != nil {
+				logger.Error("Failed to invalidate threat cache: %v", cacheErr)
+			}
+		} else if cacheErr := s.cache.CacheThreat(ctx, threat); cacheErr != nil {
 			logger.Error("Failed to update threat cache: %v", cacheErr)
 		}
 	}
@@ -425,10 +426,18 @@ func (s *GormThreatRepository) executeListQuery(ctx context.Context, threatModel
 		return nil, dberrors.Classify(err)
 	}
 
-	// Convert to API models
+	// Convert to API models, loading each threat's metadata as Get does and
+	// as the other sub-resource List methods do (tmi-ux#1076).
 	threats := make([]Threat, 0, len(gormThreats))
 	for _, gt := range gormThreats {
-		threats = append(threats, *s.toAPIModel(&gt))
+		threat := s.toAPIModel(&gt)
+		metadata, metaErr := s.loadMetadata(ctx, string(gt.ID))
+		if metaErr != nil {
+			logger.Error("Failed to load metadata for threat %s: %v", gt.ID, metaErr)
+			metadata = []Metadata{}
+		}
+		threat.Metadata = &metadata
+		threats = append(threats, *threat)
 	}
 
 	return threats, nil
@@ -902,7 +911,19 @@ func (s *GormThreatRepository) BulkUpdate(ctx context.Context, threats []Threat)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var parentThreatModelID string
 
+	// The closure below may run more than once, so it must not branch on state
+	// it changes. Record which items omitted metadata up front; those are only
+	// read back, after commit (tmi-ux#1076). updated marks the rows the
+	// committed attempt actually wrote, so a skipped foreign-parent id never
+	// has another tenant's metadata loaded into the response.
+	omittedMetadata := make([]bool, len(threats))
+	for i := range threats {
+		omittedMetadata[i] = threats[i].Metadata == nil
+	}
+	updated := make([]bool, len(threats))
+
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
+		clear(updated)
 		for i := range threats {
 			threat := &threats[i]
 			threat.ModifiedAt = &now
@@ -944,13 +965,13 @@ func (s *GormThreatRepository) BulkUpdate(ctx context.Context, threats []Threat)
 				continue
 			}
 
-			// Save metadata
-			var threatMetadata []Metadata
-			if threat.Metadata != nil {
-				threatMetadata = *threat.Metadata
-			}
-			if err := s.saveMetadataTx(tx, threat.Id.String(), threatMetadata); err != nil {
-				logger.Error("Failed to save metadata for threat %s: %v", threat.Id, err)
+			updated[i] = true
+
+			// Replace metadata only when the item supplied it (tmi-ux#1076).
+			if !omittedMetadata[i] {
+				if err := s.saveMetadataTx(tx, threat.Id.String(), *threat.Metadata); err != nil {
+					logger.Error("Failed to save metadata for threat %s: %v", threat.Id, err)
+				}
 			}
 		}
 		return nil
@@ -959,6 +980,13 @@ func (s *GormThreatRepository) BulkUpdate(ctx context.Context, threats []Threat)
 	if err != nil {
 		logger.Error("Failed to bulk update threats: %v", err)
 		return err
+	}
+
+	// Report the preserved metadata for items that omitted it.
+	for i := range threats {
+		if omittedMetadata[i] && updated[i] {
+			s.syncUpdatedThreatMetadata(s.db.WithContext(ctx), &threats[i])
+		}
 	}
 
 	// Invalidate related caches
@@ -1007,6 +1035,30 @@ func (s *GormThreatRepository) loadMetadata(ctx context.Context, threatID string
 // saveMetadata saves metadata for a threat using GORM
 func (s *GormThreatRepository) saveMetadata(ctx context.Context, threatID string, metadata []Metadata) error {
 	return s.saveMetadataTx(s.db.WithContext(ctx), threatID, metadata)
+}
+
+// syncUpdatedThreatMetadata applies update semantics for a threat's metadata.
+// Non-nil metadata (including an empty slice) replaces the stored set; nil
+// metadata means the request omitted the field, so the stored set is kept and
+// loaded onto the threat so callers return and cache the complete entity.
+// Failures are logged, not returned, matching the pre-existing behavior: the
+// threat row itself has already been written. It writes, so it must not run
+// inside a retryable transaction closure (see BulkUpdate).
+func (s *GormThreatRepository) syncUpdatedThreatMetadata(db *gorm.DB, threat *Threat) {
+	logger := slogging.Get()
+	threatID := threat.Id.String()
+	if threat.Metadata != nil {
+		if err := s.saveMetadataTx(db, threatID, *threat.Metadata); err != nil {
+			logger.Error("Failed to save metadata for threat %s: %v", threatID, err)
+		}
+		return
+	}
+	existing, err := loadEntityMetadata(db, "threat", threatID)
+	if err != nil {
+		logger.Error("Failed to load metadata for threat %s: %v", threatID, err)
+		return
+	}
+	threat.Metadata = &existing
 }
 
 // saveMetadataTx replaces all metadata for a threat within a transaction by
