@@ -1,6 +1,6 @@
 # Chainguard PostgreSQL build
 # Pinned to PostgreSQL 18.6; keep in sync with deployments/k8s/dev/*/postgres.yml.
-FROM cgr.dev/chainguard/postgres@sha256:0926ac7262a2c1963179eb939cd5d610e1be3ecca90b4b5cad8db8df16fab87e
+FROM cgr.dev/chainguard/postgres@sha256:960491c7b84b8220e335827b79b07d9f37ec920a0d780dcb395a87c584aab063
 
 # Metadata for tracking
 LABEL security.base="chainguard"
