@@ -294,9 +294,10 @@ module "kubernetes" {
   # replacement capacity before draining.
   node_count             = 2
   endpoint_public_access = true
-  # T366: restricted to the deployer's dynamic-DNS IP by deploy-aws.sh at
-  # deploy time; the module's lifecycle block ignores subsequent drift on
-  # this attribute so Terraform does not fight the script.
+  # T366: set at cluster create from the tfvars list computed by
+  # scripts/sync-eks-access.sh (home anchor plus current egress IP) and kept
+  # current by that script from deploys and cron; the module's lifecycle block
+  # ignores subsequent drift on this attribute so Terraform does not fight it.
   public_access_cidrs = var.eks_public_access_cidrs
 
   # Network
