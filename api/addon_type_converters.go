@@ -78,5 +78,9 @@ func addonToResponse(addon *Addon) AddonResponse {
 	if len(addon.Parameters) > 0 {
 		resp.Parameters = &addon.Parameters
 	}
+	if addon.Version > 0 {
+		v := int32(addon.Version)
+		resp.Version = &v
+	}
 	return resp
 }

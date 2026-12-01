@@ -27,7 +27,7 @@ func (s *Server) GetAddon(c *gin.Context, id openapi_types.UUID) {
 }
 
 // PatchAddon partially updates an add-on (admin only)
-func (s *Server) PatchAddon(c *gin.Context, id openapi_types.UUID) {
+func (s *Server) PatchAddon(c *gin.Context, id openapi_types.UUID, _ PatchAddonParams) {
 	// Delegate to existing standalone handler
 	PatchAddon(c)
 }

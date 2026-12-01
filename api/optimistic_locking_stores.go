@@ -21,6 +21,8 @@ package api
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
 
 // versionedThreatModelUpdater is implemented by stores that can update a
@@ -88,4 +90,23 @@ type versionedProjectUpdater interface {
 // survey response guarded by a same-transaction optimistic-lock CAS.
 type versionedSurveyResponseUpdater interface {
 	UpdateWithVersion(ctx context.Context, response *SurveyResponse, expectedVersion int) (int, error)
+}
+
+// addonPatcher is implemented by stores that apply JSON Patch operations to an
+// add-on inside a single transaction, writing only the columns targeted by the
+// patch operations (#1283).
+type addonPatcher interface {
+	Patch(ctx context.Context, id uuid.UUID, operations []PatchOperation, validate func(patched, existing *Addon) error) (*Addon, int, error)
+}
+
+// versionedAddonPatcher is implemented by stores that apply JSON Patch
+// operations to an add-on guarded by a same-transaction optimistic-lock CAS.
+type versionedAddonPatcher interface {
+	PatchWithVersion(ctx context.Context, id uuid.UUID, operations []PatchOperation, expectedVersion int, validate func(patched, existing *Addon) error) (*Addon, int, error)
+}
+
+// versionedAddonUpdater is implemented by stores that can update an add-on
+// guarded by a same-transaction optimistic-lock CAS.
+type versionedAddonUpdater interface {
+	UpdateWithVersion(ctx context.Context, addon *Addon, expectedVersion int) (int, error)
 }
