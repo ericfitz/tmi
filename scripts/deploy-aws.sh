@@ -99,6 +99,8 @@ log_step()    { echo -e "\n${BOLD}=== $1 ===${NC}\n"; }
 # Script directory and project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# TMI_EKS_SYNC_SCRIPT lets scripts/deploy-aws_eks_sync_test.sh substitute a fake.
+SYNC_SCRIPT="${TMI_EKS_SYNC_SCRIPT:-${SCRIPT_DIR}/sync-eks-access.sh}"
 TF_DIR="${PROJECT_ROOT}/terraform/environments/aws-public"
 PLATFORM_DIR="${PROJECT_ROOT}/deployments/k8s/platform"
 OVERLAY_DIR="${PROJECT_ROOT}/deployments/k8s/dev/aws"
@@ -477,7 +479,7 @@ resolve_eks_access_cidrs() {
     log_step "Phase 1.5a: Resolve EKS access CIDRs"
     sync_eks_args
     local desired
-    if ! desired=$(AWS_PROFILE="${PROFILE}" bash "${SCRIPT_DIR}/sync-eks-access.sh" "${SYNC_ARGS[@]}" --print-desired); then
+    if ! desired=$(AWS_PROFILE="${PROFILE}" bash "${SYNC_SCRIPT}" "${SYNC_ARGS[@]}" --print-desired); then
         log_error "Could not compute the EKS access CIDRs (see sync-eks-access error above)."
         exit 1
     fi
@@ -500,7 +502,7 @@ sync_eks_access() {
     fi
     log_info "Syncing EKS public endpoint allowlist (may wait for the cluster to become ACTIVE)..."
     local out status=0 word
-    out=$(AWS_PROFILE="${PROFILE}" bash "${SCRIPT_DIR}/sync-eks-access.sh" "${SYNC_ARGS[@]}") || status=$?
+    out=$(AWS_PROFILE="${PROFILE}" bash "${SYNC_SCRIPT}" "${SYNC_ARGS[@]}") || status=$?
     echo "${out}"
     if [[ ${status} -ne 0 ]]; then
         log_error "EKS access sync failed (exit ${status}); not continuing the deploy."
@@ -1297,4 +1299,7 @@ main() {
     log_success "Deployment complete!"
 }
 
-main "$@"
+# Run main only when executed, so tests can source this file for its functions.
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi
