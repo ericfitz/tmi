@@ -63,7 +63,8 @@ live() { echo "{\"public\":${2:-true},\"cidrs\":$1}" >"$FAKE/describe"; }
 run() {
   EXIT=0
   local cfg="$FAKE/config.json" errf="$FAKE/stderr"
-  OUT=$(FAKE="$FAKE" PATH="$work/bin:$PATH" TMI_EKS_SYNC_CONFIG="$cfg" \
+  mkdir -p "$work/tmp"
+  OUT=$(FAKE="$FAKE" PATH="$work/bin:$PATH" TMPDIR="$work/tmp" TMI_EKS_SYNC_CONFIG="$cfg" \
     TMI_EKS_SYNC_LOCK="$lock" AWS_PROFILE=tmi bash "$script" "$@" 2>"$errf") || EXIT=$?
   ERR=$(cat "$FAKE/stderr")
 }
@@ -101,6 +102,11 @@ expect same_ip_unchanged 0 "unchanged $A/32" 0
 
 reset; run --current-ip $B
 expect failover_adds_current 0 "updated $A/32 -> $B/32,$A/32" 1
+if [ -z "$(find "$work/tmp" -mindepth 1 -print -quit)" ]; then
+  ok temp_dir_cleaned
+else
+  bad temp_dir_cleaned "temporary files remain: $(find "$work/tmp" -mindepth 1 -print)"
+fi
 if grep -q "publicAccessCidrs=$B/32,$A/32" "$FAKE/updates"; then ok failover_update_args
 else bad failover_update_args "args: $(cat "$FAKE/updates" 2>/dev/null)"; fi
 
@@ -123,6 +129,13 @@ if [ ! -e "$lock" ]; then ok lock_released_on_error; else bad lock_released_on_e
 
 reset; echo '<html>' >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; run
 expect garbage_ip_source_skipped 0 "updated $A/32 -> $B/32,$A/32" 1
+
+reset; echo $A >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; run
+expect ip_echo_disagreement_fails nonzero "" 0
+expect_err ip_echo_disagreement_msg "IP echo sources disagree"
+
+reset; echo $B >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; run
+expect ip_echo_sources_agree 0 "updated $A/32 -> $B/32,$A/32" 1
 
 reset; echo $B >"$FAKE/dig_myip"; run
 expect dig_fallback 0 "updated $A/32 -> $B/32,$A/32" 1
@@ -183,6 +196,11 @@ else bad lock_busy_intact "lock removed/changed or aws called"; fi
 
 reset; mkdir -p "$lock"; echo 999999 >"$lock/pid"; run --current-ip $B
 expect stale_lock_reclaimed 0 "updated $A/32 -> $B/32,$A/32" 1
+reset; mkdir -p "$lock"; echo $$ >"$lock/pid"; touch -t 202001010000 "$lock"
+EXIT=0
+OUT=$(FAKE="$FAKE" PATH="$work/bin:$PATH" TMPDIR="$work/tmp"   TMI_EKS_SYNC_CONFIG="$FAKE/config.json" TMI_EKS_SYNC_LOCK="$lock"   TMI_EKS_SYNC_LOCK_MAX_AGE=1 AWS_PROFILE=tmi bash "$script" --current-ip $B 2>"$FAKE/stderr") || EXIT=$?
+ERR=$(cat "$FAKE/stderr")
+expect live_pid_max_age_reclaimed 0 "updated $A/32 -> $B/32,$A/32" 1
 if [ ! -e "$lock" ]; then ok stale_lock_removed_after; else bad stale_lock_removed_after "lock dir remains"; fi
 
 reset; mkdir -p "$lock"; : >"$lock/pid"; run --current-ip $B
@@ -244,6 +262,13 @@ expect_no_calls current_ip_empty_no_calls
 
 reset; run --cidr ''
 expect cidr_empty_fails nonzero "" 0
+reset
+EXIT=0
+OUT=$(env -u HOME FAKE="$FAKE" PATH="$work/bin:$PATH" TMPDIR="$work/tmp"   TMI_EKS_SYNC_CONFIG="$FAKE/config.json" AWS_PROFILE=tmi bash "$script" --print-desired 2>"$FAKE/stderr") || EXIT=$?
+ERR=$(cat "$FAKE/stderr")
+expect home_unset_fails nonzero "" 0
+expect_err home_unset_msg "HOME is unset"
+
 reset; run --cluster ''
 expect cluster_empty_fails nonzero "" 0
 reset; run --region ''

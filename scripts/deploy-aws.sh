@@ -1297,4 +1297,6 @@ main() {
     log_success "Deployment complete!"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
