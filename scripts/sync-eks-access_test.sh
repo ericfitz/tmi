@@ -28,6 +28,7 @@ case "$1 $2" in
     if [ -e "$FAKE/update_err" ]; then cat "$FAKE/update_err" >&2; exit 254; fi
     echo "$*" >>"$FAKE/updates" ;;
   "eks wait")
+    if [ -e "$FAKE/wait_hang" ]; then sleep 30; fi
     if [ -e "$FAKE/wait_fail" ]; then echo "Waiter ClusterActive failed: Max attempts exceeded" >&2; exit 255; fi ;;
   *) echo "fake aws: unexpected $*" >&2; exit 2 ;;
 esac
@@ -35,6 +36,7 @@ EOS
 # Fake curl: prints $FAKE/curl_<n> for the n-th call (nothing if absent).
 cat >"$work/bin/curl" <<'EOS'
 #!/usr/bin/env bash
+echo "$*" >>"$FAKE/curl_args"
 n=$(cat "$FAKE/curl_count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$FAKE/curl_count"
 if [ -e "$FAKE/curl_$n" ]; then cat "$FAKE/curl_$n"; fi
 EOS
@@ -121,11 +123,28 @@ expect current_lookup_fails nonzero "" 0
 expect_err current_lookup_fails_msg "current"
 if [ ! -e "$lock" ]; then ok lock_released_on_error; else bad lock_released_on_error "lock dir remains"; fi
 
-reset; echo '<html>' >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; run
+# Egress quorum: 2 of 3 HTTPS sources must agree on a public address.
+reset; echo '<html>' >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; echo $B >"$FAKE/curl_3"; run
 expect garbage_ip_source_skipped 0 "updated $A/32 -> $B/32,$A/32" 1
 
+reset; echo $B >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; echo 198.51.100.99 >"$FAKE/curl_3"; run
+expect egress_two_of_three_agree 0 "updated $A/32 -> $B/32,$A/32" 1
+
+reset; echo $B >"$FAKE/curl_1"; run
+expect egress_single_source_rejected nonzero "" 0
+expect_err egress_single_source_msg "2 of 3"
+
+reset; echo $B >"$FAKE/curl_1"; echo 198.51.100.99 >"$FAKE/curl_2"; echo 198.51.100.98 >"$FAKE/curl_3"; run
+expect egress_disagreement_rejected nonzero "" 0
+
+# Plain DNS is no longer an egress source: dig_myip is ignored.
 reset; echo $B >"$FAKE/dig_myip"; run
-expect dig_fallback 0 "updated $A/32 -> $B/32,$A/32" 1
+expect egress_dns_not_a_source nonzero "" 0
+
+# Every egress fetch must be HTTPS-only.
+reset; echo $B >"$FAKE/curl_1"; echo $B >"$FAKE/curl_2"; run
+if [ "$(grep -c -- "--proto =https" "$FAKE/curl_args")" = 3 ] && ! grep -q 'http://' "$FAKE/curl_args"; then ok egress_https_only
+else bad egress_https_only "curl args: $(cat "$FAKE/curl_args" 2>/dev/null)"; fi
 
 reset; echo '{}' >"$FAKE/config.json"; run --current-ip $A
 expect anchor_missing_fails nonzero "" 0
@@ -271,6 +290,46 @@ ERR=$(cat "$FAKE/stderr")
 expect lock_uncreatable_fails nonzero "" 0
 expect_err lock_uncreatable_msg "$work/notadir/sub/lock"
 expect_no_calls lock_uncreatable_no_calls
+
+# Lock hardening.
+# A live pid on a lock older than the maximum age is reclaimed (pid reuse).
+reset; mkdir -p "$lock"; echo $$ >"$lock/pid"; touch -t 202001010000 "$lock"; run --current-ip $B
+expect live_pid_old_lock_reclaimed 0 "updated $A/32 -> $B/32,$A/32" 1
+# A live pid on a young lock stays busy, even with a short max age configured above its age.
+reset; mkdir -p "$lock"; echo $$ >"$lock/pid"; TMI_EKS_SYNC_LOCK_MAX_AGE=3600 run --current-ip $B
+expect live_pid_young_lock_busy 0 "busy" 0
+reset; EXIT=0
+OUT=$(env FAKE="$FAKE" PATH="$work/bin:$PATH" TMI_EKS_SYNC_CONFIG="$FAKE/config.json" TMI_EKS_SYNC_LOCK="$lock" \
+  TMI_EKS_SYNC_LOCK_MAX_AGE=abc AWS_PROFILE=tmi bash "$script" --current-ip $B 2>"$FAKE/stderr") || EXIT=$?
+ERR=$(cat "$FAKE/stderr")
+expect lock_max_age_invalid_fails nonzero "" 0
+expect_err lock_max_age_invalid_msg TMI_EKS_SYNC_LOCK_MAX_AGE
+
+# lock_age fails on a vanished path instead of printing an epoch-sized age.
+age_out=$(bash -c 'source <(sed -n "/^lock_age()/p" "$1"); lock_age "$2"' _ "$script" "$work/nonexistent" 2>/dev/null) && age_rc=0 || age_rc=$?
+if [ "$age_rc" != 0 ] && [ -z "$age_out" ]; then ok lock_age_vanished_fails; else bad lock_age_vanished_fails "rc $age_rc out '$age_out'"; fi
+age_out=$(bash -c 'source <(sed -n "/^lock_age()/p" "$1"); lock_age "$2"' _ "$script" "$work")
+if [ "$age_out" -ge 0 ] && [ "$age_out" -lt 1000000 ]; then ok lock_age_existing_ok; else bad lock_age_existing_ok "out '$age_out'"; fi
+
+# Scratch files live in the lock dir: gone after success, failure, and SIGTERM.
+reset; run --current-ip $B
+if [ ! -e "$lock" ]; then ok scratch_gone_after_update; else bad scratch_gone_after_update "$(find "$lock")"; fi
+reset; echo 'An error occurred (AccessDeniedException) denied' >"$FAKE/update_err"; run --current-ip $B
+if [ ! -e "$lock" ]; then ok scratch_gone_after_failure; else bad scratch_gone_after_failure "$(find "$lock")"; fi
+# SIGTERM while waiting for ACTIVE: the trap still removes lock and scratch.
+reset; touch "$FAKE/wait_hang"
+env FAKE="$FAKE" PATH="$work/bin:$PATH" TMI_EKS_SYNC_CONFIG="$FAKE/config.json" TMI_EKS_SYNC_LOCK="$lock" \
+  AWS_PROFILE=tmi bash "$script" --current-ip $B >/dev/null 2>&1 &
+sp=$!
+for _ in $(seq 1 50); do [ -e "$FAKE/updates" ] && break; sleep 0.1; done
+pkill -TERM -P "$sp" 2>/dev/null || true
+kill -TERM "$sp" 2>/dev/null || true
+wait "$sp" 2>/dev/null || true
+if [ ! -e "$lock" ]; then ok scratch_gone_after_sigterm; else bad scratch_gone_after_sigterm "$(find "$lock")"; fi
+# SIGKILL leaves a stale lock holding the scratch dir; the next run reclaims both.
+reset; mkdir -p "$lock/work"; echo 999999 >"$lock/pid"; : >"$lock/work/describe.err"; run --current-ip $B
+expect sigkill_leftovers_reclaimed 0 "updated $A/32 -> $B/32,$A/32" 1
+if [ ! -e "$lock" ]; then ok sigkill_leftovers_removed; else bad sigkill_leftovers_removed "$(find "$lock")"; fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
