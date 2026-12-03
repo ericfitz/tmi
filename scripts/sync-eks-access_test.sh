@@ -304,6 +304,17 @@ OUT=$(env FAKE="$FAKE" PATH="$work/bin:$PATH" TMI_EKS_SYNC_CONFIG="$FAKE/config.
 ERR=$(cat "$FAKE/stderr")
 expect lock_max_age_invalid_fails nonzero "" 0
 expect_err lock_max_age_invalid_msg TMI_EKS_SYNC_LOCK_MAX_AGE
+# Below the 60 s minimum (or octal-looking) would reclaim a live holder's lock.
+for maxage in 0 59 08 060; do
+  reset; EXIT=0
+  OUT=$(env FAKE="$FAKE" PATH="$work/bin:$PATH" TMI_EKS_SYNC_CONFIG="$FAKE/config.json" TMI_EKS_SYNC_LOCK="$lock" \
+    TMI_EKS_SYNC_LOCK_MAX_AGE="$maxage" AWS_PROFILE=tmi bash "$script" --current-ip $B 2>"$FAKE/stderr") || EXIT=$?
+  ERR=$(cat "$FAKE/stderr")
+  expect "lock_max_age_${maxage}_rejected" nonzero "" 0
+  expect_err "lock_max_age_${maxage}_msg" ">= 60"
+done
+reset; TMI_EKS_SYNC_LOCK_MAX_AGE=60 run --current-ip $B
+expect lock_max_age_minimum_accepted 0 "updated $A/32 -> $B/32,$A/32" 1
 
 # lock_age fails on a vanished path instead of printing an epoch-sized age.
 age_out=$(bash -c 'source <(sed -n "/^lock_age()/p" "$1"); lock_age "$2"' _ "$script" "$work/nonexistent" 2>/dev/null) && age_rc=0 || age_rc=$?
@@ -322,6 +333,11 @@ env FAKE="$FAKE" PATH="$work/bin:$PATH" TMI_EKS_SYNC_CONFIG="$FAKE/config.json" 
   AWS_PROFILE=tmi bash "$script" --current-ip $B >/dev/null 2>&1 &
 sp=$!
 for _ in $(seq 1 50); do [ -e "$FAKE/updates" ] && break; sleep 0.1; done
+# While the run is in progress its lock, scratch dir and files are owner-only.
+mode() { perl -e 'printf "%o", (stat $ARGV[0])[2] & 07777' "$1"; }
+if [ "$(mode "$lock")" = 700 ] && [ "$(mode "$lock/work")" = 700 ] \
+  && [ "$(mode "$lock/pid")" = 600 ] && [ "$(mode "$lock/work/update.err")" = 600 ]; then ok lock_and_scratch_private
+else bad lock_and_scratch_private "modes: lock $(mode "$lock") work $(mode "$lock/work") pid $(mode "$lock/pid") update.err $(mode "$lock/work/update.err" 2>/dev/null)"; fi
 pkill -TERM -P "$sp" 2>/dev/null || true
 kill -TERM "$sp" 2>/dev/null || true
 wait "$sp" 2>/dev/null || true

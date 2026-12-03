@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-test for the sync-eks-access.sh glue in deploy-aws.sh: argument mapping,
 # outcome handling, and tfvars rendering. deploy-aws.sh is sourced (its main
-# only runs when executed) with TMI_EKS_SYNC_SCRIPT pointing at a fake.
+# only runs when executed) with SYNC_SCRIPT reassigned to a fake.
 # Usage: bash scripts/deploy-aws_eks_sync_test.sh
 set -euo pipefail
 deploy="$(cd "$(dirname "$0")" && pwd)/deploy-aws.sh"
@@ -31,9 +31,10 @@ reset() { FAKE="$work/case"; rm -rf "$FAKE"; mkdir -p "$FAKE/tf"; echo "203.0.11
 # in_deploy <bash snippet>: run the snippet after sourcing deploy-aws.sh in a subshell.
 in_deploy() {
   EXIT=0
-  OUT=$(FAKE="$FAKE" TMI_EKS_SYNC_SCRIPT="$work/fake-sync.sh" bash -c '
+  OUT=$(FAKE="$FAKE" FAKE_SYNC="$work/fake-sync.sh" bash -c '
     set -euo pipefail
     source "$1"
+    SYNC_SCRIPT="$FAKE_SYNC"
     TF_DIR="$FAKE/tf"
     PROFILE=tmi-test
     shift
@@ -70,6 +71,18 @@ if want_exit resolve_fails_propagates nonzero; then ok resolve_fails_propagates;
 reset; : >"$FAKE/desired"; in_deploy 'resolve_eks_access_cidrs'
 if want_exit resolve_empty_fails nonzero && printf '%s' "$OUT" | grep -q 'no CIDRs'; then ok resolve_empty_fails
 else bad resolve_empty_fails "exit $EXIT out: $OUT"; fi
+
+# resolve_eks_access_cidrs rejects anything but IPv4 /32s before tfvars.
+for badcidr in 0.0.0.0/0 203.0.113.0/24 '203.0.113.5/32"]' 999.1.1.1/32 not-a-cidr; do
+  reset; printf '%s\n' "203.0.113.5/32,$badcidr" >"$FAKE/desired"; in_deploy 'resolve_eks_access_cidrs'
+  want_exit "resolve_rejects $badcidr" nonzero || continue
+  if printf '%s' "$OUT" | grep -q 'invalid CIDR'; then ok "resolve_rejects $badcidr"
+  else bad "resolve_rejects $badcidr" "no 'invalid CIDR' error: $OUT"; fi
+done
+
+# The environment cannot redirect the sync script.
+if ! grep -q 'TMI_EKS_SYNC_SCRIPT' "$deploy"; then ok no_sync_script_env_override
+else bad no_sync_script_env_override "deploy-aws.sh still reads TMI_EKS_SYNC_SCRIPT"; fi
 
 # sync_eks_access: argument mapping.
 reset; in_deploy 'sync_eks_access'

@@ -99,8 +99,9 @@ log_step()    { echo -e "\n${BOLD}=== $1 ===${NC}\n"; }
 # Script directory and project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# TMI_EKS_SYNC_SCRIPT lets scripts/deploy-aws_eks_sync_test.sh substitute a fake.
-SYNC_SCRIPT="${TMI_EKS_SYNC_SCRIPT:-${SCRIPT_DIR}/sync-eks-access.sh}"
+# scripts/deploy-aws_eks_sync_test.sh sources this file and reassigns SYNC_SCRIPT
+# to a fake; there is deliberately no environment override.
+SYNC_SCRIPT="${SCRIPT_DIR}/sync-eks-access.sh"
 TF_DIR="${PROJECT_ROOT}/terraform/environments/aws-public"
 PLATFORM_DIR="${PROJECT_ROOT}/deployments/k8s/platform"
 OVERLAY_DIR="${PROJECT_ROOT}/deployments/k8s/dev/aws"
@@ -488,6 +489,16 @@ resolve_eks_access_cidrs() {
         log_error "sync-eks-access.sh --print-desired returned no CIDRs."
         exit 1
     fi
+    # These values are written into terraform.tfvars: accept only IPv4 /32s, so
+    # nothing broader (0.0.0.0/0) and nothing that could break out of HCL quotes.
+    local c oct='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+    local re="^${oct}\\.${oct}\\.${oct}\\.${oct}/32\$"
+    for c in "${EKS_ACCESS_CIDRS[@]}"; do
+        if [[ ! "${c}" =~ ${re} ]]; then
+            log_error "sync-eks-access.sh --print-desired returned an invalid CIDR (need IPv4 /32): '${c}'"
+            exit 1
+        fi
+    done
     log_success "EKS access CIDRs: ${desired}"
 }
 

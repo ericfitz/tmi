@@ -13,9 +13,13 @@
 #      TMI_EKS_SYNC_LOCK (lock directory;
 #      default ~/.local/state/tmi-eks-access-sync.lock, shared by cron and deploy),
 #      TMI_EKS_SYNC_LOCK_MAX_AGE (seconds after which a lock is reclaimed even if
-#      its holder pid looks alive, which covers pid reuse; default 3600).
+#      its holder pid looks alive, which covers pid reuse; default 3600,
+#      minimum 60 so a live holder's lock is never reclaimed mid-run).
 # Prints one final stdout line "sync-eks-access: <outcome>"; errors go to stderr.
 set -euo pipefail
+# The lock directory holds the pid and scratch files capturing AWS CLI stderr
+# (which can name the account and ARNs) at fixed paths: keep them owner-only.
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -170,7 +174,11 @@ lock_age() { perl -e 'my @s = stat($ARGV[0]) or exit 1; print time - $s[9]' "$1"
 # after mkdir.
 LOCK_GRACE=5
 LOCK_MAX_AGE="${TMI_EKS_SYNC_LOCK_MAX_AGE:-3600}"
-[[ "${LOCK_MAX_AGE}" =~ ^[0-9]+$ ]] || die "TMI_EKS_SYNC_LOCK_MAX_AGE must be a number of seconds, got '${LOCK_MAX_AGE}'"
+LOCK_MAX_AGE_MIN=60
+# No leading zero: bash arithmetic would read "08" as invalid octal.
+if [[ ! "${LOCK_MAX_AGE}" =~ ^[1-9][0-9]*$ ]] || ((LOCK_MAX_AGE < LOCK_MAX_AGE_MIN)); then
+    die "TMI_EKS_SYNC_LOCK_MAX_AGE must be a whole number of seconds >= ${LOCK_MAX_AGE_MIN}, got '${LOCK_MAX_AGE}'"
+fi
 # Returns 2 when the lock directory vanished (the caller should retry mkdir).
 # A lock older than LOCK_MAX_AGE is stale whatever its pid says: after a
 # SIGKILL the pid may have been reused by an unrelated live process, which
