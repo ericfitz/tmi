@@ -40,13 +40,12 @@
 #                                   written from the file (#1205).
 #   --overwrite-config             With --config-export, also replace explicitly set keys
 #                                   with the file's values (destructive; opt-in)
-#   --api-cidr CIDR                EKS public API endpoint allowlist, e.g. 203.0.113.5/32.
-#                                   A public IPv4 /32 only; replaces the computed set. By
-#                                   default the allowlist is
-#                                   {home (`api_cidr_host` in the untracked
-#                                   .local/aws-deploy.json), this machine's current egress
-#                                   IP (checkip.amazonaws.com)}, so deploying away from home
-#                                   does not lock this machine out. See sync-eks-access.sh.
+#   --api-cidr CIDR                EKS public API endpoint allowlist, e.g. 203.0.113.5/32
+#                                   (default: resolve `api_cidr_host` from the untracked
+#                                   .local/aws-deploy.json to a /32; required if absent). Warns, but
+#                                   does not fail, if it differs from this machine's current
+#                                   public IP (checkip.amazonaws.com) — deploying away from
+#                                   home would otherwise lock this machine out afterwards.
 #   --skip-build                   Skip container image build/push (use existing ECR images)
 #   --destroy                      Destroy the deployment instead of creating it (--domain/--zone-id still required)
 #                                  Does not release the NAT egress EIP or the log bucket/trail;
@@ -99,9 +98,6 @@ log_step()    { echo -e "\n${BOLD}=== $1 ===${NC}\n"; }
 # Script directory and project root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# scripts/deploy-aws_eks_sync_test.sh sources this file and reassigns SYNC_SCRIPT
-# to a fake; there is deliberately no environment override.
-SYNC_SCRIPT="${SCRIPT_DIR}/sync-eks-access.sh"
 TF_DIR="${PROJECT_ROOT}/terraform/environments/aws-public"
 PLATFORM_DIR="${PROJECT_ROOT}/deployments/k8s/platform"
 OVERLAY_DIR="${PROJECT_ROOT}/deployments/k8s/dev/aws"
@@ -121,9 +117,11 @@ DRY_RUN=false
 AUTO_APPROVE=false
 API_CIDR=""
 
-# EKS_ACCESS_CIDRS is the desired public-endpoint allowlist, computed by
-# sync-eks-access.sh --print-desired in resolve_eks_access_cidrs().
-EKS_ACCESS_CIDRS=()
+# API_CIDR is set by resolve_api_cidr(); an IPv4 /32, e.g. "203.0.113.5/32".
+# It is written into terraform.tfvars, so accept only a /32 with valid octets:
+# nothing broader (0.0.0.0/0) and nothing that could break out of HCL quotes.
+CIDR_OCTET='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+CIDR_REGEX="^${CIDR_OCTET}\\.${CIDR_OCTET}\\.${CIDR_OCTET}\\.${CIDR_OCTET}/32\$"
 
 # Populated as the script progresses; used by cleanup() on exit.
 PF_PID=""
@@ -465,71 +463,105 @@ preflight_checks() {
 # endpoint from wherever this script is run, not just from home.
 # ============================================================================
 
-# Arguments shared by every sync-eks-access.sh call: --api-cidr, when given,
-# replaces the computed {home, current egress IP} set.
-sync_eks_args() {
-    SYNC_ARGS=(--cluster "${NAME_PREFIX}-eks" --region "${REGION}")
-    if [[ -n "${API_CIDR}" ]]; then
-        SYNC_ARGS+=(--cidr "${API_CIDR}")
-    fi
-}
+# Resolve the /32 to allow on the EKS public endpoint into API_CIDR: either
+# --api-cidr verbatim, or the current address of `api_cidr_host` in the
+# untracked .local/aws-deploy.json ({"api_cidr_host": "<your-home-hostname>"}). Warns (does not
+# fail) when that /32 differs from this machine's own current public IP,
+# since deploying from somewhere other than home would otherwise lock this
+# machine's own kubectl/terraform out once the endpoint is restricted.
+resolve_api_cidr() {
+    log_step "Phase 1.5a: Resolve EKS API CIDR"
 
-# Compute the desired allowlist into EKS_ACCESS_CIDRS (used for tfvars on
-# cluster creation). Touches neither AWS nor the sync lock.
-resolve_eks_access_cidrs() {
-    log_step "Phase 1.5a: Resolve EKS access CIDRs"
-    sync_eks_args
-    local desired
-    if ! desired=$(AWS_PROFILE="${PROFILE}" bash "${SYNC_SCRIPT}" "${SYNC_ARGS[@]}" --print-desired); then
-        log_error "Could not compute the EKS access CIDRs (see sync-eks-access error above)."
-        exit 1
-    fi
-    IFS=',' read -r -a EKS_ACCESS_CIDRS <<<"${desired}"
-    if [[ ${#EKS_ACCESS_CIDRS[@]} -eq 0 ]]; then
-        log_error "sync-eks-access.sh --print-desired returned no CIDRs."
-        exit 1
-    fi
-    # These values are written into terraform.tfvars: accept only IPv4 /32s, so
-    # nothing broader (0.0.0.0/0) and nothing that could break out of HCL quotes.
-    local c oct='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
-    local re="^${oct}\\.${oct}\\.${oct}\\.${oct}/32\$"
-    for c in "${EKS_ACCESS_CIDRS[@]}"; do
-        if [[ ! "${c}" =~ ${re} ]]; then
-            log_error "sync-eks-access.sh --print-desired returned an invalid CIDR (need IPv4 /32): '${c}'"
+    if [[ -n "${API_CIDR}" ]]; then
+        if [[ ! "${API_CIDR}" =~ ${CIDR_REGEX} ]]; then
+            log_error "--api-cidr must be an IPv4 /32 (e.g. 203.0.113.5/32), got: ${API_CIDR}"
             exit 1
         fi
-    done
-    log_success "EKS access CIDRs: ${desired}"
+        log_info "Using --api-cidr override: ${API_CIDR}"
+    else
+        local cfg="${PROJECT_ROOT}/.local/aws-deploy.json" host="" resolved=""
+        if [[ -f "${cfg}" ]]; then
+            host=$(jq -r '.api_cidr_host // empty' "${cfg}" 2>/dev/null || true)
+        fi
+        if [[ -z "${host}" ]]; then
+            log_error "No EKS API CIDR: --api-cidr was not given and .local/aws-deploy.json has no api_cidr_host."
+            echo "  Pass --api-cidr <ip>/32, or create .local/aws-deploy.json containing"
+            echo "  {\"api_cidr_host\": \"<hostname that resolves to your public IP>\"}."
+            exit 1
+        fi
+        resolved=$(dig +short "${host}" A 2>/dev/null | grep -E '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$' | tail -n1 || true)
+        if [[ -z "${resolved}" ]]; then
+            resolved=$(python3 -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "${host}" 2>/dev/null || true)
+        fi
+        if [[ -z "${resolved}" ]]; then
+            log_error "Could not resolve ${host} to an IPv4 address."
+            echo "  Pass --api-cidr <ip>/32 to set the EKS public endpoint allowlist explicitly."
+            exit 1
+        fi
+        API_CIDR="${resolved}/32"
+        if [[ ! "${API_CIDR}" =~ ${CIDR_REGEX} ]]; then
+            log_error "${host} resolved to an invalid IPv4 address: ${resolved}"
+            exit 1
+        fi
+        log_success "Resolved ${host} -> ${API_CIDR}"
+    fi
+
+    local current_ip
+    current_ip=$(curl -s --max-time 5 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)
+    if [[ -n "${current_ip}" ]] && [[ "${API_CIDR}" != "${current_ip}/32" ]]; then
+        log_warning "EKS API CIDR (${API_CIDR}) differs from this machine's current public IP (${current_ip}/32)."
+        log_warning "If this deploy is not from home, this machine's own kubectl/terraform will be"
+        log_warning "locked out once the endpoint is restricted. Rerun with --api-cidr ${current_ip}/32"
+        log_warning "to allow this location instead."
+    fi
 }
 
-# Bring the live EKS public endpoint allowlist to EKS_ACCESS_CIDRS via
-# sync-eks-access.sh (idempotent, locked, waits for ACTIVE). If the cluster
-# does not exist yet, tfvars sets the allowlist on create.
-sync_eks_access() {
+# Idempotently point the EKS public endpoint's allowlist at API_CIDR. EKS
+# rejects a no-op update-cluster-config call, so this compares against the
+# live cluster first and only calls the API when something would actually
+# change. If the cluster does not exist yet, generate_tfvars() passes
+# API_CIDR into eks_public_access_cidrs for the initial apply instead.
+sync_eks_public_access() {
     log_step "Phase 1.5b: Sync EKS Public Endpoint"
-    sync_eks_args
-    if [[ "${DRY_RUN}" == "true" ]]; then
-        SYNC_ARGS+=(--dry-run)
-    fi
-    log_info "Syncing EKS public endpoint allowlist (may wait for the cluster to become ACTIVE)..."
-    local out status=0 word
-    out=$(AWS_PROFILE="${PROFILE}" bash "${SYNC_SCRIPT}" "${SYNC_ARGS[@]}") || status=$?
-    echo "${out}"
-    if [[ ${status} -ne 0 ]]; then
-        log_error "EKS access sync failed (exit ${status}); not continuing the deploy."
+
+    local cluster_name="${NAME_PREFIX}-eks"
+    local current_json describe_err err_file
+    err_file=$(mktemp -t tmi-eks-describe-err)
+    if ! current_json=$(aws eks describe-cluster --name "${cluster_name}" --region "${REGION}" \
+        --query 'cluster.resourcesVpcConfig.{public:endpointPublicAccess,cidrs:publicAccessCidrs}' \
+        --output json 2>"${err_file}"); then
+        describe_err=$(cat "${err_file}" 2>/dev/null || true)
+        rm -f "${err_file}"
+        if [[ "${describe_err}" == *"ResourceNotFoundException"* ]]; then
+            log_info "EKS cluster ${cluster_name} does not exist yet — ${API_CIDR} will be set via terraform.tfvars on create."
+            return 0
+        fi
+        log_error "Could not read EKS cluster ${cluster_name}'s public endpoint config:"
+        echo "  ${describe_err}"
         exit 1
     fi
-    word=$(printf '%s\n' "${out}" | tail -n1 | sed -n 's/^sync-eks-access: \([a-z-]*\).*/\1/p')
-    case "${word}" in
-        unchanged|updated|dry-run|cluster-missing) ;;
-        update-in-progress)
-            log_warning "Another EKS update is in progress; the allowlist was not changed this run." ;;
-        busy)
-            log_warning "EKS allowlist not checked this run; another sync holds the lock." ;;
-        *)
-            log_error "Unrecognized EKS access sync outcome '${word}'; not continuing the deploy."
-            exit 1 ;;
-    esac
+    rm -f "${err_file}"
+
+    local current_public current_cidrs
+    current_public=$(jq -r '.public' <<<"${current_json}")
+    current_cidrs=$(jq -r '.cidrs | sort | join(",")' <<<"${current_json}")
+
+    if [[ "${current_public}" == "true" ]] && [[ "${current_cidrs}" == "${API_CIDR}" ]]; then
+        log_success "EKS public endpoint already restricted to ${API_CIDR} — no update needed"
+        return 0
+    fi
+
+    if [[ "${DRY_RUN}" == "true" ]]; then
+        log_info "Dry run: would run 'aws eks update-cluster-config' (public=${current_public}, cidrs=${current_cidrs:-none} -> ${API_CIDR})"
+        return 0
+    fi
+
+    log_info "Restricting EKS public endpoint to ${API_CIDR} (was: ${current_cidrs:-none}, public=${current_public})..."
+    aws eks update-cluster-config --name "${cluster_name}" --region "${REGION}" \
+        --resources-vpc-config "endpointPublicAccess=true,publicAccessCidrs=${API_CIDR}" >/dev/null
+    log_info "Waiting for cluster to become ACTIVE..."
+    aws eks wait cluster-active --name "${cluster_name}" --region "${REGION}"
+    log_success "EKS public endpoint restricted to ${API_CIDR}"
 }
 
 # ============================================================================
@@ -691,11 +723,6 @@ pre_destroy_cleanup() {
 generate_tfvars() {
     log_info "Generating terraform.tfvars (gitignored, will not be committed)..."
 
-    local EKS_CIDRS_HCL="" c
-    for c in "${EKS_ACCESS_CIDRS[@]}"; do
-        EKS_CIDRS_HCL+="${EKS_CIDRS_HCL:+, }\"${c}\""
-    done
-
     cat > "${TF_DIR}/terraform.tfvars" <<TFVARS
 # Auto-generated by deploy-aws.sh — this file is gitignored
 # Generated: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
@@ -704,9 +731,9 @@ aws_region  = "${REGION}"
 name_prefix = "${NAME_PREFIX}"
 
 # EKS public API endpoint allowlist (T366). Kept in sync out of band by
-# sync_eks_access() on every deploy; this only matters for the
+# sync_eks_public_access() on every deploy; this only matters for the
 # cluster's initial creation.
-eks_public_access_cidrs = [${EKS_CIDRS_HCL}]
+eks_public_access_cidrs = ["${API_CIDR}"]
 
 # Certificate (ACM) + DNS
 domain_name    = "${DOMAIN}"
@@ -1283,8 +1310,8 @@ main() {
     parse_args "$@"
 
     preflight_checks
-    resolve_eks_access_cidrs
-    sync_eks_access
+    resolve_api_cidr
+    sync_eks_public_access
     terraform_deploy
 
     if [[ "${DESTROY}" == "true" ]] || [[ "${DRY_RUN}" == "true" ]]; then

@@ -80,8 +80,8 @@ jobs:
       - name: Check nested modules are tidy and build
         run: bash scripts/check-nested-modules.sh
 
-      - name: Self-test EKS access sync script
-        run: bash scripts/sync-eks-access_test.sh
+      - name: Self-test deploy-aws EKS allowlist CIDR resolution
+        run: bash scripts/deploy-aws_cidr_test.sh
 
   test:
     name: Unit Tests
