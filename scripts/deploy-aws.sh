@@ -153,7 +153,7 @@ KUBECONFIG_TO_CLEAN=""
 # Must run before configure_kubeconfig(). Exported so kubectl, kustomize and
 # helm inherit it.
 isolate_kubeconfig() {
-    KUBECONFIG_TO_CLEAN="$(mktemp -t tmi-deploy-kubeconfig)"
+    KUBECONFIG_TO_CLEAN="$(mktemp "${TMPDIR:-/tmp}/tmi-deploy-kubeconfig.XXXXXX")"
     chmod 600 "${KUBECONFIG_TO_CLEAN}"
     export KUBECONFIG="${KUBECONFIG_TO_CLEAN}"
     log_info "Using an isolated kubeconfig for this deploy; your own is untouched"
@@ -526,7 +526,7 @@ sync_eks_public_access() {
 
     local cluster_name="${NAME_PREFIX}-eks"
     local current_json describe_err err_file
-    err_file=$(mktemp -t tmi-eks-describe-err)
+    err_file=$(mktemp "${TMPDIR:-/tmp}/tmi-eks-describe-err.XXXXXX")
     if ! current_json=$(aws eks describe-cluster --name "${cluster_name}" --region "${REGION}" \
         --query 'cluster.resourcesVpcConfig.{public:endpointPublicAccess,cidrs:publicAccessCidrs}' \
         --output json 2>"${err_file}"); then

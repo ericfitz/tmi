@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPLOY="${SCRIPT_DIR}/deploy-aws.sh"
-T=$(mktemp -d -t deploy-aws-cidr-test)
+T=$(mktemp -d "${TMPDIR:-/tmp}/deploy-aws-cidr-test.XXXXXX")
 trap 'rm -rf "${T}"' EXIT
 
 mkdir -p "${T}/bin" "${T}/root/.local"
