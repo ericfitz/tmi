@@ -1,0 +1,3373 @@
+arazzo: 1.0.1
+info:
+  title: TMI user journeys
+  version: 1.22.28
+  summary: Representative end-to-end API paths for the confirmed TMI user journeys
+  description: One workflow per confirmed journey (J6 is split into three sub-flows). Bearer tokens are runtime
+    inputs named <role>_token; obtain them with the J1 sign-in flow or the client-credentials grant (J12).
+sourceDescriptions:
+- name: tmi
+  url: ./tmi-openapi.json
+  type: openapi
+workflows:
+- workflowId: J1-sign-in-session-and-identity
+  summary: Sign in, keep the session, and link identities (main path)
+  description: 'A user discovers providers, signs in with OAuth 2.0 PKCE (tmi provider, login_hint in dev), receives
+    an access token and HttpOnly cookies, refreshes and revokes the session, and can step up authentication or link
+    a second identity provider. Outcome: an authenticated session whose JWT sub is the provider user id; a second-IdP
+    login with an unlinked same-email account is rejected with 409. Identity linking is folded in here because the
+    user dropped it as a standalone journey.'
+  inputs:
+    type: object
+    properties:
+      idp:
+        type: string
+        description: 'Identity provider id (dev: tmi)'
+      login_hint:
+        type: string
+        description: Dev tmi provider login hint (3-20 chars)
+      client_callback:
+        type: string
+        description: Client callback URL registered with the OAuth stub
+      state:
+        type: string
+        description: Opaque OAuth state value
+      code_challenge:
+        type: string
+        description: PKCE S256 code challenge
+      code_verifier:
+        type: string
+        description: PKCE code verifier matching code_challenge
+      authorization_code:
+        type: string
+        description: Authorization code delivered to client_callback after the authorize redirect
+      link_idp:
+        type: string
+        description: Second identity provider to link
+      link_client_callback:
+        type: string
+        description: Callback URL for the link flow
+  steps:
+  - stepId: list-providers
+    description: List available OAuth providers
+    operationId: getAuthProviders
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      first_provider: $response.body#/providers/0/id
+  - stepId: authorize
+    description: Begins PKCE; the 302 Location carries the authorization code for client_callback.
+    operationId: authorizeOAuthProvider
+    parameters:
+    - name: idp
+      in: query
+      value: $inputs.idp
+    - name: login_hint
+      in: query
+      value: $inputs.login_hint
+    - name: client_callback
+      in: query
+      value: $inputs.client_callback
+    - name: state
+      in: query
+      value: $inputs.state
+    - name: scope
+      in: query
+      value: openid profile email
+    - name: code_challenge
+      in: query
+      value: $inputs.code_challenge
+    - name: code_challenge_method
+      in: query
+      value: S256
+    successCriteria:
+    - condition: $statusCode == 302
+    outputs:
+      location: $response.header.Location
+  - stepId: exchange-code
+    description: Exchange OAuth credentials for JWT tokens
+    operationId: exchangeOAuthCode
+    parameters:
+    - name: idp
+      in: query
+      value: $inputs.idp
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: authorization_code
+        code: $inputs.authorization_code
+        code_verifier: $inputs.code_verifier
+        state: $inputs.state
+        redirect_uri: $inputs.client_callback
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+      refresh_token: $response.body#/refresh_token
+  - stepId: get-profile
+    description: Get current user profile
+    operationId: getCurrentUserProfile
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.exchange-code.outputs.access_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      provider_id: $response.body#/provider_id
+      email: $response.body#/email
+  - stepId: list-identities
+    description: List current user identities
+    operationId: listMyIdentities
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.exchange-code.outputs.access_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: refresh
+    description: Refresh JWT token
+    operationId: refreshToken
+    requestBody:
+      contentType: application/json
+      payload:
+        refresh_token: $steps.exchange-code.outputs.refresh_token
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+      refresh_token: $response.body#/refresh_token
+  - stepId: start-identity-link
+    description: Start an identity link flow
+    operationId: startIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.refresh.outputs.access_token}
+    - name: idp
+      in: query
+      value: $inputs.link_idp
+    - name: client_callback
+      in: query
+      value: $inputs.link_client_callback
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      authorization_url: $response.body#/authorization_url
+      link_state: $response.body#/link_state
+  - stepId: revoke-refresh-token
+    description: Revoke token
+    operationId: revokeToken
+    requestBody:
+      contentType: application/json
+      payload:
+        token: $steps.refresh.outputs.refresh_token
+        token_type_hint: refresh_token
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    provider_id: $steps.get-profile.outputs.provider_id
+- workflowId: J2-admin-administers-surveys
+  summary: Administer intake surveys
+  description: 'An administrator creates a survey (SurveyJS definition, version, settings, field mappings), activates
+    it so it appears in intake, edits or inactivates it, archives it (read-only), and deletes it only while it has
+    no responses (409 otherwise). Outcome: active surveys are listed to requesters.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-survey
+    description: Create a survey
+    operationId: createAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Example intake survey
+        version: '1'
+        status: inactive
+        survey_json:
+          pages:
+          - name: page1
+            elements:
+            - type: text
+              name: project_name
+              title: Project name
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_id: $response.body#/id
+  - stepId: activate-survey
+    description: Partially update a survey
+    operationId: patchAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: active
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'active'
+  - stepId: get-survey
+    description: Get a survey
+    operationId: getAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-surveys
+    description: List surveys
+    operationId: listAdminSurveys
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: create-throwaway-survey
+    description: A second survey with no responses, so deletion is allowed (409 once responses exist).
+    operationId: createAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Throwaway survey
+        version: '1'
+        survey_json:
+          pages:
+          - name: page1
+            elements:
+            - type: text
+              name: project_name
+              title: Project name
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_id: $response.body#/id
+  - stepId: delete-throwaway-survey
+    description: Delete a survey
+    operationId: deleteAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-throwaway-survey.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 204
+  outputs:
+    survey_id: $steps.create-survey.outputs.survey_id
+- workflowId: J3-requester-submits-survey-response
+  summary: Requester completes and submits a survey response
+  description: 'A requester lists active surveys, creates a response (optionally confidential, which is fixed at
+    creation), saves answers as a draft, resumes, and submits. Outcome: status moves draft to submitted (409 unless
+    draft or needs_revision); intake can set status only to draft or submitted (400 otherwise); the matching reviewer
+    group is added to the response ACL.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  - J2-admin-administers-surveys
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: list-active-surveys
+    description: List available surveys
+    operationId: listIntakeSurveys
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: get-survey
+    description: Get an available survey
+    operationId: getIntakeSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_id
+      in: path
+      value: $workflows.J2-admin-administers-surveys.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: create-response
+    description: Create survey response
+    operationId: createIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J2-admin-administers-surveys.outputs.survey_id
+        is_confidential: false
+        answers: {}
+    successCriteria:
+    - condition: $statusCode == 201
+    - condition: $response.body#/status == 'draft'
+    outputs:
+      survey_response_id: $response.body#/id
+  - stepId: read-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: save-draft
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-draft.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /answers
+        value:
+          project_name: Example project
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: resume-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: submit
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.resume-draft.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'submitted'
+  outputs:
+    survey_response_id: $steps.create-response.outputs.survey_response_id
+    survey_id: $workflows.J2-admin-administers-surveys.outputs.survey_id
+- workflowId: J4-triage-promotes-response-to-review
+  summary: 'First triage: promote a response to security review'
+  description: 'A security reviewer (Security Reviewers for non-confidential, Confidential Project Reviewers for
+    confidential responses; no administrator bypass) lists the triage queue, reads a submitted response and its
+    triage notes, records notes, sets status ready_for_review, then calls create_threat_model. Outcome: a threat
+    model is created (owner = requester, answers mapped to fields and metadata, confidential flag copied, status
+    not_started, no security reviewer yet) and the response becomes review_created with created_threat_model_id;
+    a second call or a wrong status returns 409.'
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in
+          flow)
+  steps:
+  - stepId: list-triage-queue
+    description: List survey responses for triage
+    operationId: listTriageSurveyResponses
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: status
+      in: query
+      value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-response
+    description: Get survey response for triage
+    operationId: getTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: record-triage-note
+    description: Create a triage note
+    operationId: createTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Initial triage
+        content: Scope looks reasonable; promoting to review.
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: mark-ready-for-review
+    description: Partial update survey response for triage
+    operationId: patchTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: ready_for_review
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'ready_for_review'
+  - stepId: create-threat-model
+    description: Create threat model from survey response
+    operationId: createThreatModelFromSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      threat_model_id: $response.body#/threat_model_id
+  outputs:
+    threat_model_id: $steps.create-threat-model.outputs.threat_model_id
+    survey_response_id: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+- workflowId: J5-assign-security-reviewer
+  summary: 'Second triage: prioritize the review and assign a reviewer (reviewer assignment only)'
+  description: 'After promotion, a reviewer lists threat models still waiting for review (security_reviewer is:null,
+    status filter), orders them, and assigns a security reviewer and updates the status by PATCHing the threat model.
+    Outcome: security_reviewer is set, the reviewer is automatically added to the authorization list with the owner
+    role (protected from removal), and status_updated advances. Clearing or changing the reviewer re-applies the
+    rule.'
+  dependsOn:
+  - J4-triage-promotes-response-to-review
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for a security reviewer (obtained out of band through the J1 sign-in flow)
+      reviewer_provider:
+        type: string
+        description: Provider of the user to assign
+      reviewer_provider_id:
+        type: string
+        description: Provider user id of the user to assign
+      reviewer_email:
+        type: string
+        description: Email of the user to assign
+      reviewer_display_name:
+        type: string
+        description: Display name of the user to assign
+      review_status:
+        type: string
+        description: Threat model status to set (for example in_progress)
+  steps:
+  - stepId: list-awaiting-review
+    description: List threat models
+    operationId: listThreatModels
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: security_reviewer
+      in: query
+      value: is:null
+    - name: status
+      in: query
+      value: not_started
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J4-triage-promotes-response-to-review.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: assign-reviewer
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J4-triage-promotes-response-to-review.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /security_reviewer
+        value:
+          principal_type: user
+          provider: $inputs.reviewer_provider
+          provider_id: $inputs.reviewer_provider_id
+          email: $inputs.reviewer_email
+          display_name: $inputs.reviewer_display_name
+      - op: replace
+        path: /status
+        value: $inputs.review_status
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/security_reviewer != null
+  outputs:
+    threat_model_id: $workflows.J4-triage-promotes-response-to-review.outputs.threat_model_id
+- workflowId: J6-reviewer-edits-threat-model
+  summary: Security reviewer reviews, adds, and edits the threat model (threat model and threats)
+  description: 'The assigned reviewer opens the threat model and reviews and edits its content: description, framework
+    (CIA, STRIDE, LINDDUN, DIE, PLOT4ai) and status; threats (single and bulk; severity canonical values); assets;
+    documents; source repositories; notes; diagrams (create and PUT cells, DFD model); and metadata on the threat
+    model and on each child. Also shares it via the authorization list, reads per-entity audit trails, rolls back
+    versions and restores deleted entities. Outcome: the model is complete and consistent; REST writes use If-Match
+    (409 version_mismatch, 428 if_match_required); owner outranks the ACL, duplicates are rejected, and server-controlled
+    fields are immutable. Direct creation (POST /threat_models) is an alternate entry point. This workflow covers
+    the threat model edit and threat sub-flow.'
+  dependsOn:
+  - J4-triage-promotes-response-to-review
+  - J5-assign-security-reviewer
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: edit-threat-model
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /description
+        value: Reviewed system description
+      - op: replace
+        path: /threat_model_framework
+        value: STRIDE
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: create-threat
+    description: Create a new threat
+    operationId: createThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: SQL injection
+        description: Attacker injects SQL through user input
+        threat_type:
+        - Tampering
+        severity: High
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      threat_id: $response.body#/id
+  - stepId: bulk-create-threats
+    description: Bulk create threats
+    operationId: bulkCreateThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - name: Cross-site scripting
+        threat_type:
+        - Information disclosure
+        severity: Medium
+      - name: Credential stuffing
+        threat_type:
+        - Spoofing
+        severity: High
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_bulk_threat_id: $response.body#/0/id
+  - stepId: read-threat
+    description: Get a specific threat
+    operationId: getThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: update-threat
+    description: Partially update a threat
+    operationId: patchThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /mitigation
+        value: Use parameterized queries
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-patch-threats
+    description: Bulk PATCH threats
+    operationId: bulkPatchThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        patches:
+        - id: $steps.bulk-create-threats.outputs.first_bulk_threat_id
+          operations:
+          - op: replace
+            path: /status
+            value: Closed
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-threats
+    description: List threats in a threat model
+    operationId: getThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-audit-trail
+    description: List audit trail for a threat model and all sub-objects
+    operationId: getThreatModelAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    - name: object_type
+      in: query
+      value: threat
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    threat_model_id: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    threat_id: $steps.create-threat.outputs.threat_id
+- workflowId: J6-reviewer-adds-assets-documents-repositories-notes
+  summary: Security reviewer reviews, adds, and edits the threat model (assets, documents, repositories, notes)
+  description: 'The assigned reviewer opens the threat model and reviews and edits its content: description, framework
+    (CIA, STRIDE, LINDDUN, DIE, PLOT4ai) and status; threats (single and bulk; severity canonical values); assets;
+    documents; source repositories; notes; diagrams (create and PUT cells, DFD model); and metadata on the threat
+    model and on each child. Also shares it via the authorization list, reads per-entity audit trails, rolls back
+    versions and restores deleted entities. Outcome: the model is complete and consistent; REST writes use If-Match
+    (409 version_mismatch, 428 if_match_required); owner outranks the ACL, duplicates are rejected, and server-controlled
+    fields are immutable. Direct creation (POST /threat_models) is an alternate entry point. This workflow covers
+    the asset, document, repository, and note sub-flow.'
+  dependsOn:
+  - J6-reviewer-edits-threat-model
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-asset
+    description: Create a new asset
+    operationId: createThreatModelAsset
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Customer database
+        type: data
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      asset_id: $response.body#/id
+  - stepId: read-asset
+    description: Get a specific asset
+    operationId: getThreatModelAsset
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    - name: asset_id
+      in: path
+      value: $steps.create-asset.outputs.asset_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: edit-asset
+    description: Partially update asset
+    operationId: patchThreatModelAsset
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    - name: asset_id
+      in: path
+      value: $steps.create-asset.outputs.asset_id
+    - name: If-Match
+      in: header
+      value: $steps.read-asset.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /description
+        value: Primary store of customer records
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: create-document
+    description: 201 for a directly accessible URL; 202 when extraction is queued.
+    operationId: createThreatModelDocument
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Design document
+        uri: https://example.com/design.pdf
+    successCriteria:
+    - condition: $statusCode == 201 || $statusCode == 202
+  - stepId: create-repository
+    description: Create a new source reference
+    operationId: createThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Service source
+        type: git
+        uri: https://github.com/example/service.git
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      repository_id: $response.body#/id
+  - stepId: create-note
+    description: Create a new note
+    operationId: createThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Review summary
+        content: Initial findings.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      note_id: $response.body#/id
+  - stepId: edit-note
+    description: Partially update note
+    operationId: patchThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $steps.create-note.outputs.note_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /content
+        value: Updated findings.
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-documents
+    description: List documents in a threat model
+    operationId: getThreatModelDocuments
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    asset_id: $steps.create-asset.outputs.asset_id
+    note_id: $steps.create-note.outputs.note_id
+- workflowId: J6-reviewer-builds-diagram-and-shares-model
+  summary: Security reviewer reviews, adds, and edits the threat model (diagram, metadata, sharing)
+  description: 'The assigned reviewer opens the threat model and reviews and edits its content: description, framework
+    (CIA, STRIDE, LINDDUN, DIE, PLOT4ai) and status; threats (single and bulk; severity canonical values); assets;
+    documents; source repositories; notes; diagrams (create and PUT cells, DFD model); and metadata on the threat
+    model and on each child. Also shares it via the authorization list, reads per-entity audit trails, rolls back
+    versions and restores deleted entities. Outcome: the model is complete and consistent; REST writes use If-Match
+    (409 version_mismatch, 428 if_match_required); owner outranks the ACL, duplicates are rejected, and server-controlled
+    fields are immutable. Direct creation (POST /threat_models) is an alternate entry point. This workflow covers
+    diagram creation, metadata, and sharing through the authorization list.'
+  dependsOn:
+  - J6-reviewer-adds-assets-documents-repositories-notes
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+      collaborator_provider:
+        type: string
+        description: Provider of the collaborator to share with
+      collaborator_provider_id:
+        type: string
+        description: Provider user id of the collaborator
+      collaborator_email:
+        type: string
+        description: Collaborator email
+      collaborator_display_name:
+        type: string
+        description: Collaborator display name
+  steps:
+  - stepId: create-diagram
+    description: Create a new diagram
+    operationId: createThreatModelDiagram
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: System data flow
+        type: DFD-1.0.0
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      diagram_id: $response.body#/id
+  - stepId: read-diagram-model
+    description: Get minimal diagram model for automated analysis
+    operationId: getDiagramModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $steps.create-diagram.outputs.diagram_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: set-threat-model-metadata
+    description: Create threat model metadata
+    operationId: createThreatModelMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: review_cycle
+        value: 2026-Q4
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: set-diagram-metadata
+    description: Create diagram metadata
+    operationId: createDiagramMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $steps.create-diagram.outputs.diagram_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: layout
+        value: left-to-right
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: share-threat-model
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: add
+        path: /authorization/-
+        value:
+          principal_type: user
+          provider: $inputs.collaborator_provider
+          provider_id: $inputs.collaborator_provider_id
+          email: $inputs.collaborator_email
+          display_name: $inputs.collaborator_display_name
+          role: writer
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    diagram_id: $steps.create-diagram.outputs.diagram_id
+- workflowId: J7-triage-returns-response-for-revision
+  summary: 'First triage: return a response for revision'
+  description: 'A reviewer returns a submitted response by PATCHing /status to needs_revision with revision_notes
+    (required; 400 otherwise) and optionally a triage note; the requester reads revision_notes and the triage notes
+    through intake, edits, and resubmits. Outcome: status needs_revision then submitted again; the response re-enters
+    the triage queue.'
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in
+          flow)
+  steps:
+  - stepId: create-response
+    description: Own response so J4 can still promote the J3 response.
+    operationId: createIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        answers:
+          project_name: Needs more detail
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_response_id: $response.body#/id
+  - stepId: read-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: submit
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-draft.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: triage-read
+    description: Get survey response for triage
+    operationId: getTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: return-for-revision
+    description: Partial update survey response for triage
+    operationId: patchTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: needs_revision
+      - op: add
+        path: /revision_notes
+        value: Please describe the data flows.
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'needs_revision'
+  - stepId: record-triage-note
+    description: Create a triage note
+    operationId: createTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Revision request
+        content: Returned for more detail.
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: requester-reads-revision
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+      revision_notes: $response.body#/revision_notes
+  - stepId: requester-lists-triage-notes
+    description: List triage notes for a survey response
+    operationId: listIntakeSurveyResponseTriageNotes
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: resubmit
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.requester-reads-revision.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /answers
+        value:
+          project_name: Detailed project
+      - op: replace
+        path: /status
+        value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'submitted'
+  - stepId: back-in-queue
+    description: List survey responses for triage
+    operationId: listTriageSurveyResponses
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: status
+      in: query
+      value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    survey_response_id: $steps.create-response.outputs.survey_response_id
+- workflowId: J8-collaborative-diagram-session
+  summary: Edit a diagram collaboratively in real time (REST portion only)
+  description: 'Collaborators start or join a diagram collaboration session, obtain a single-use WebSocket ticket,
+    connect, exchange diagram_operation messages with update_vector tracking, and recover through resync on conflict.
+    Outcome: concurrent edits converge; readers may join but not modify; idle connections close after 90 s.'
+  dependsOn:
+  - J6-reviewer-builds-diagram-and-shares-model
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the session host (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: start-session
+    description: Create diagram collaboration session
+    operationId: createDiagramCollaborationSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.diagram_id
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 201
+    outputs:
+      session_id: $response.body#/session_id
+      websocket_url: $response.body#/websocket_url
+  - stepId: read-session
+    description: Get diagram collaboration session
+    operationId: getDiagramCollaborationSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.diagram_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: get-ws-ticket
+    description: Get a WebSocket authentication ticket
+    operationId: getWsTicket
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: session_id
+      in: query
+      value: $steps.start-session.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      ticket: $response.body#/ticket
+  - stepId: list-my-sessions
+    description: List active collaboration sessions
+    operationId: getCurrentUserSessions
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: end-session
+    description: End diagram collaboration session
+    operationId: endDiagramCollaborationSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.diagram_id
+    successCriteria:
+    - condition: $statusCode == 204
+  outputs:
+    ws_ticket: $steps.get-ws-ticket.outputs.ticket
+    websocket_url: $steps.start-session.outputs.websocket_url
+- workflowId: J9-attach-delegated-document
+  summary: Attach a document from a delegated content provider
+  description: 'A user links a content provider account (OAuth), then adds a document to a threat model by URL (paste)
+    or via a picker grant. The server validates access and sets access_status (accessible, pending_access, auth_required,
+    extraction_failed, unknown); for a pending file the user grants access or calls request_access. Outcome: the
+    document becomes accessible; a failed token refresh sets the content token to failed_refresh and the user must
+    re-link. Requires a configured token-encryption key.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  - J6-reviewer-builds-diagram-and-shares-model
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the user attaching the document (obtained out of band through the J1
+          sign-in flow)
+      provider_id:
+        type: string
+        description: Content provider id (for example google_workspace)
+      client_callback:
+        type: string
+        description: Callback URL for the content OAuth flow
+      content_uri:
+        type: string
+        description: URL of the provider-hosted document
+  steps:
+  - stepId: list-content-tokens
+    description: List linked content provider tokens
+    operationId: listMyContentTokens
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: start-content-link
+    description: Start content provider authorization
+    operationId: authorizeContentToken
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: provider_id
+      in: path
+      value: $inputs.provider_id
+    requestBody:
+      contentType: application/json
+      payload:
+        client_callback: $inputs.client_callback
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      authorization_url: $response.body#/authorization_url
+  - stepId: mint-picker-token
+    description: Mint a short-lived access token for the Google Picker browser client
+    operationId: mintPickerToken
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: provider_id
+      in: path
+      value: $inputs.provider_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: attach-document
+    description: Create a new document
+    operationId: createThreatModelDocument
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Provider-hosted document
+        uri: $inputs.content_uri
+    successCriteria:
+    - condition: $statusCode == 201 || $statusCode == 202
+    outputs:
+      document_id: $response.body#/id
+  - stepId: read-document
+    description: Get a specific document
+    operationId: getThreatModelDocument
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: document_id
+      in: path
+      value: $steps.attach-document.outputs.document_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_status: $response.body#/access_status
+  - stepId: request-access
+    description: For a pending_access file; skip when read-document reports accessible.
+    operationId: requestDocumentAccess
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: document_id
+      in: path
+      value: $steps.attach-document.outputs.document_id
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    document_id: $steps.attach-document.outputs.document_id
+    access_status: $steps.read-document.outputs.access_status
+- workflowId: J10-admin-users-groups-quotas
+  summary: Administer users, groups, quotas, and access
+  description: 'An administrator lists and filters users, edits or deletes them, transfers ownership of their content,
+    manages groups and membership (Security Reviewers, Confidential Project Reviewers, Administrators), sets per-user
+    API, webhook, and addon quotas, and inspects or revokes users'' identities, content tokens, and client credentials.
+    Outcome: reviewer and administrator membership is controlled; first-user promotion grants Administrators only.
+    All /admin routes require an interactive administrator token.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account) (obtained out
+          of band through the J1 sign-in flow)
+      group_name:
+        type: string
+        description: Machine name of the group to create
+  steps:
+  - stepId: list-users
+    description: List users
+    operationId: listAdminUsers
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: limit
+      in: query
+      value: 10
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      user_id: $response.body#/users/0/internal_uuid
+  - stepId: read-user
+    description: Get user details
+    operationId: getAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.list-users.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: edit-user
+    description: Update user metadata
+    operationId: updateAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.list-users.outputs.user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        email_verified: true
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-user-identities
+    description: List a user's primary and linked sign-in identities (admin)
+    operationId: adminListUserIdentities
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.list-users.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: create-group
+    description: Create TMI built-in group
+    operationId: createAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        group_name: $inputs.group_name
+        name: Example reviewers
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      group_id: $response.body#/internal_uuid
+  - stepId: add-member
+    description: Add member to group
+    operationId: addGroupMember
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    requestBody:
+      contentType: application/json
+      payload:
+        subject_type: user
+        user_internal_uuid: $steps.list-users.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-members
+    description: List group members
+    operationId: listGroupMembers
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: set-api-quota
+    description: Update user API quota
+    operationId: updateUserAPIQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.list-users.outputs.user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        max_requests_per_minute: 120
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 201
+  - stepId: read-api-quota
+    description: Get user API quota
+    operationId: getUserAPIQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.list-users.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: remove-member
+    description: Remove member from group
+    operationId: removeGroupMember
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    - name: member_uuid
+      in: path
+      value: $steps.list-users.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-group
+    description: Delete group
+    operationId: deleteAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    successCriteria:
+    - condition: $statusCode == 204
+- workflowId: J11-admin-settings-audit-monitoring
+  summary: Administer system settings, audit logs, and monitoring
+  description: 'An administrator lists and changes operational settings (admin-set row wins; static and bootstrap
+    keys return 409), re-encrypts settings, queries the system and threat-model audit logs, and checks Timmy usage
+    and status. High-blast-radius writes require a fresh step-up (auth_time within 5 minutes, else 401) and every
+    admin write is recorded in system_audit_entries. Outcome: configuration changes take effect and are auditable.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator with a fresh step-up (obtained out of band through
+          the J1 sign-in flow)
+      setting_key:
+        type: string
+        description: Setting key to change (a non-static key)
+      setting_value:
+        type: string
+        description: New value for the setting
+      setting_type:
+        type: string
+        enum:
+        - string
+        - int
+        - bool
+        - json
+        - float
+        description: Setting value type
+      client_callback:
+        type: string
+        description: Callback URL for step-up
+      state:
+        type: string
+        description: Opaque state
+      code_challenge:
+        type: string
+        description: PKCE S256 challenge
+  steps:
+  - stepId: step-up
+    description: Starts a fresh authentication; the redirect must be completed interactively before the write below.
+    operationId: stepUpAuthenticate
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: client_callback
+      in: query
+      value: $inputs.client_callback
+    - name: state
+      in: query
+      value: $inputs.state
+    - name: code_challenge
+      in: query
+      value: $inputs.code_challenge
+    - name: code_challenge_method
+      in: query
+      value: S256
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 302
+  - stepId: list-settings
+    description: List system settings
+    operationId: listSystemSettings
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-setting
+    description: Get system setting
+    operationId: getSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: $inputs.setting_key
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: change-setting
+    description: Update system setting
+    operationId: updateSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: $inputs.setting_key
+    requestBody:
+      contentType: application/json
+      payload:
+        value: $inputs.setting_value
+        type: $inputs.setting_type
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-system-audit
+    description: List system audit entries
+    operationId: listSystemAuditEntries
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: limit
+      in: query
+      value: 10
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      entry_id: $response.body#/entries/0/id
+  - stepId: read-system-audit-entry
+    description: Get a system audit entry
+    operationId: getSystemAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: entry_id
+      in: path
+      value: $steps.list-system-audit.outputs.entry_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-threat-model-audit
+    description: List threat-model audit entries across all threat models
+    operationId: listAdminThreatModelAuditEntries
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: limit
+      in: query
+      value: 10
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: timmy-status
+    description: Get Timmy system status
+    operationId: getTimmyStatus
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: timmy-usage
+    description: Get Timmy usage statistics
+    operationId: getTimmyUsage
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+- workflowId: J12-provision-automation-credentials
+  summary: Provision automation credentials and obtain a token
+  description: 'An administrator creates an automation account (non-admin user in the TMI Automation group), or
+    an administrator or security reviewer creates a client credential for themselves, optionally with direct_write
+    and an addon_id link. The client_secret is shown once. The automation exchanges client_id and secret at /oauth2/token
+    for a one-hour token (no refresh token) whose sub is sa:{credential}:{owner}, tmi_is_administrator is false,
+    and the administrators group is removed. Outcome: a working service token; admin routes return 403 to it; direct_write
+    is refused (400) for administrator-owned credentials.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      automation_name:
+        type: string
+        description: Name for the automation account
+  steps:
+  - stepId: create-automation-account
+    description: client_secret is shown once.
+    operationId: createAutomationAccount
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: $inputs.automation_name
+        direct_write: true
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      user_id: $response.body#/user/internal_uuid
+      client_id: $response.body#/client_credential/client_id
+      client_secret: $response.body#/client_credential/client_secret
+      credential_id: $response.body#/client_credential/id
+  - stepId: exchange-client-credentials
+    description: Exchange OAuth credentials for JWT tokens
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $steps.create-automation-account.outputs.client_id
+        client_secret: $steps.create-automation-account.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+  - stepId: introspect-service-token
+    description: Token Introspection
+    operationId: introspectToken
+    requestBody:
+      contentType: application/x-www-form-urlencoded
+      payload:
+        token: $steps.exchange-client-credentials.outputs.access_token
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/active == true
+  - stepId: create-own-credential
+    description: Create client credential
+    operationId: createCurrentUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: admin-own-credential
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      credential_id: $response.body#/id
+  - stepId: list-own-credentials
+    description: List client credentials
+    operationId: listCurrentUserClientCredentials
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-own-credential
+    description: Delete client credential
+    operationId: deleteCurrentUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: credential_id
+      in: path
+      value: $steps.create-own-credential.outputs.credential_id
+    successCriteria:
+    - condition: $statusCode == 204
+  outputs:
+    client_id: $steps.create-automation-account.outputs.client_id
+    client_secret: $steps.create-automation-account.outputs.client_secret
+    user_id: $steps.create-automation-account.outputs.user_id
+    access_token: $steps.exchange-client-credentials.outputs.access_token
+- workflowId: J13-automation-writes-threat-model
+  summary: Automation reads and writes threat models with direct_write
+  description: 'A bot service account (non-admin, owner of a direct_write credential) lists and reads threat models,
+    then creates and updates threats, notes, assets, and metadata in bulk, and reads audit trails. Without direct_write
+    every threat-model write returns 403; with it the request is authorized exactly like the owning user and audit-tagged
+    with the credential id. Outcome: automated analysis results land in the model; self-triggered events are suppressed
+    when the credential links its addon.'
+  dependsOn:
+  - J12-provision-automation-credentials
+  - J6-reviewer-edits-threat-model
+  inputs:
+    type: object
+    properties: {}
+  steps:
+  - stepId: get-service-token
+    description: Exchange OAuth credentials for JWT tokens
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $workflows.J12-provision-automation-credentials.outputs.client_id
+        client_secret: $workflows.J12-provision-automation-credentials.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+  - stepId: list-threat-models
+    description: List threat models
+    operationId: listThreatModels
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-create-threats
+    description: Bulk create threats
+    operationId: bulkCreateThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - name: 'Automated finding: weak TLS'
+        threat_type:
+        - Information disclosure
+        severity: Medium
+      - name: 'Automated finding: open redirect'
+        threat_type:
+        - Spoofing
+        severity: Low
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_threat_id: $response.body#/0/id
+  - stepId: bulk-patch-threats
+    description: Bulk PATCH threats
+    operationId: bulkPatchThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        patches:
+        - id: $steps.bulk-create-threats.outputs.first_threat_id
+          operations:
+          - op: replace
+            path: /status
+            value: triaged
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-set-metadata
+    description: Bulk create threat model metadata
+    operationId: bulkCreateThreatModelMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: analysis_tool
+        value: example-scanner
+      - key: analysis_run
+        value: '1'
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: create-note
+    description: Create a new note
+    operationId: createThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Automated analysis
+        content: Analysis results attached.
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: read-audit-trail
+    description: List audit trail for a threat model and all sub-objects
+    operationId: getThreatModelAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+- workflowId: J14-automation-pushes-embeddings
+  summary: Automation pushes pre-computed embeddings
+  description: 'An embedding automation (member of the embedding-automation group) fetches the embedding provider
+    configuration for a threat model, ingests pre-computed embeddings, and deletes them. Outcome: external embedding
+    models populate the dual-index vector store.'
+  dependsOn:
+  - J12-provision-automation-credentials
+  inputs:
+    type: object
+    properties:
+      threat_model_id:
+        type: string
+        description: Threat model to embed
+      entity_id:
+        type: string
+        description: Entity (for example a note id) the chunks belong to
+  steps:
+  - stepId: get-service-token
+    description: The credential's owner must be in the embedding-automation group.
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $workflows.J12-provision-automation-credentials.outputs.client_id
+        client_secret: $workflows.J12-provision-automation-credentials.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+  - stepId: get-embedding-config
+    description: Get embedding provider configuration
+    operationId: getEmbeddingConfig
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      text_model: $response.body#/text_embedding
+  - stepId: ingest-embeddings
+    description: Ingest pre-computed embeddings
+    operationId: ingestEmbeddings
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        index_type: text
+        embeddings:
+        - entity_type: note
+          entity_id: $inputs.entity_id
+          chunk_index: 0
+          chunk_text: Example chunk
+          content_hash: '0000'
+          embedding_model: example-model
+          embedding_dim: 3
+          vector:
+          - 0.1
+          - 0.2
+          - 0.3
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: delete-embeddings
+    description: Delete embeddings
+    operationId: deleteEmbeddings
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: index_type
+      in: query
+      value: text
+    successCriteria:
+    - condition: $statusCode == 200
+- workflowId: J15-maintain-teams-and-projects
+  summary: Maintain teams and projects
+  description: 'Users create teams and projects, edit them, attach notes and metadata, and link a threat model or
+    survey response to a project via project_id. Outcome: reviews are organized under projects owned by teams.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+      threat_model_id:
+        type: string
+        description: Threat model to link to the project (from J6)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Platform security team
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-project
+    description: Create a project
+    operationId: createProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Customer portal
+        team_id: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      project_id: $response.body#/id
+  - stepId: read-project
+    description: Get a project
+    operationId: getProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: edit-project
+    description: Patch a project
+    operationId: patchProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: If-Match
+      in: header
+      value: $steps.read-project.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /description
+        value: Customer-facing web portal
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: add-project-note
+    description: Create a new project note
+    operationId: createProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Scope
+        content: Portal and API.
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: link-threat-model
+    description: Read the threat model for its ETag before linking.
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: set-threat-model-project
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.link-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: add
+        path: /project_id
+        value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-team-projects
+    description: List projects
+    operationId: listProjects
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: query
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+    project_id: $steps.create-project.outputs.project_id
+- workflowId: J16-register-and-operate-webhook
+  summary: Register and operate a webhook subscription
+  description: 'An administrator registers a webhook subscription (URL checked against requirements and a deny list,
+    optional secret returned once), tests it with a challenge, views deliveries, and patches or deletes it. Receivers
+    report delivery status by callback. Outcome: events are delivered to the receiver.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      webhook_url:
+        type: string
+        description: Receiver URL (must satisfy URL requirements and pass the deny list)
+      delivery_signature:
+        type: string
+        description: HMAC signature header the receiver computes for its callback
+  steps:
+  - stepId: create-subscription
+    description: Create webhook subscription
+    operationId: createWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Example receiver
+        url: $inputs.webhook_url
+        events:
+        - threat_model.created
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      webhook_id: $response.body#/id
+      status: $response.body#/status
+  - stepId: read-subscription
+    description: Get webhook subscription
+    operationId: getWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: $steps.create-subscription.outputs.webhook_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: test-subscription
+    description: Test webhook subscription
+    operationId: testWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: $steps.create-subscription.outputs.webhook_id
+    requestBody:
+      contentType: application/json
+      payload:
+        event_type: threat_model.created
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 202
+    outputs:
+      delivery_id: $response.body#/delivery_id
+  - stepId: list-deliveries
+    description: List webhook deliveries
+    operationId: listWebhookDeliveries
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: subscription_id
+      in: query
+      value: $steps.create-subscription.outputs.webhook_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-delivery
+    description: Get webhook delivery
+    operationId: getWebhookDelivery
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: $steps.test-subscription.outputs.delivery_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: receiver-reports-status
+    description: Receiver callback; authenticated by HMAC signature, not a bearer token.
+    operationId: updateWebhookDeliveryStatus
+    parameters:
+    - name: delivery_id
+      in: path
+      value: $steps.test-subscription.outputs.delivery_id
+    - name: X-Webhook-Signature
+      in: header
+      value: $inputs.delivery_signature
+    requestBody:
+      contentType: application/json
+      payload:
+        status: completed
+        status_percent: 100
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: rename-subscription
+    description: Partially update webhook subscription
+    operationId: patchAdminWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: $steps.create-subscription.outputs.webhook_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /name
+        value: Example receiver (renamed)
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    webhook_id: $steps.create-subscription.outputs.webhook_id
+    delivery_id: $steps.test-subscription.outputs.delivery_id
+- workflowId: J17-invoke-addon
+  summary: Invoke an addon (registration and invocation)
+  description: 'An administrator registers an addon; a user invokes it on a threat model object; the addon service
+    reports progress by callback (status in_progress, completed, failed; status_percent 0-100) using a scoped delegation
+    token. Outcome: addon results appear on the object.'
+  dependsOn:
+  - J6-reviewer-builds-diagram-and-shares-model
+  - J16-register-and-operate-webhook
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for the invoking user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: register-addon
+    description: Create add-on
+    operationId: createAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Example addon
+        webhook_id: $workflows.J16-register-and-operate-webhook.outputs.webhook_id
+        objects:
+        - threat_model
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      addon_id: $response.body#/id
+  - stepId: read-addon
+    description: Get add-on
+    operationId: getAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-addons
+    description: List add-ons
+    operationId: listAddons
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: invoke
+    description: Invoke add-on
+    operationId: invokeAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    requestBody:
+      contentType: application/json
+      payload:
+        threat_model_id: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+        object_type: threat_model
+        object_id: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 202
+    outputs:
+      delivery_id: $response.body#/delivery_id
+  - stepId: unregister-addon
+    description: Delete add-on
+    operationId: deleteAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    successCriteria:
+    - condition: $statusCode == 204
+  outputs:
+    addon_id: $steps.register-addon.outputs.addon_id
+    delivery_id: $steps.invoke.outputs.delivery_id
+- workflowId: J1-sign-in-failure-paths
+  summary: Sign in, keep the session, and link identities (failure paths)
+  description: Negative paths for journey J1 (Sign in, keep the session, and link identities), from requirements
+    R9, R10, R11. Each step asserts the documented 4xx status (and the error code where the requirement names one).
+    No negative call changes state.
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      service_token:
+        type: string
+        description: Client-credentials (service account) access token
+      stale_auth_token:
+        type: string
+        description: Interactive access token whose auth_time is older than 5 minutes
+      other_user_token:
+        type: string
+        description: Access token of a user other than the link initiator
+      link_idp:
+        type: string
+        description: Second identity provider
+      link_client_callback:
+        type: string
+        description: Callback URL for the link flow
+      consumed_link_token:
+        type: string
+        description: Pending-link token that was already confirmed once
+      bound_link_token:
+        type: string
+        description: Pending-link token whose provider identity is bound to another TMI account
+      pending_link_id:
+        type: string
+        description: Id of a pending identity link owned by another user
+      foreign_link_token:
+        type: string
+        description: Pending-link token issued to a different user
+  steps:
+  - stepId: link-start-with-service-token
+    description: Start an identity link flow
+    operationId: startIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.service_token}
+    - name: idp
+      in: query
+      value: $inputs.link_idp
+    - name: client_callback
+      in: query
+      value: $inputs.link_client_callback
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: link-start-with-stale-auth
+    description: Start an identity link flow
+    operationId: startIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.stale_auth_token}
+    - name: idp
+      in: query
+      value: $inputs.link_idp
+    - name: client_callback
+      in: query
+      value: $inputs.link_client_callback
+    successCriteria:
+    - condition: $statusCode == 401
+  - stepId: link-confirm-reuse
+    description: One-time token reuse (R10).
+    operationId: confirmIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        token: $inputs.consumed_link_token
+    successCriteria:
+    - condition: $statusCode == 400
+  - stepId: link-confirm-identity-already-bound
+    description: R11 documents error identity_already_bound, which is not in the spec's Error.error enum, so only
+      the status is asserted.
+    operationId: confirmIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        token: $inputs.bound_link_token
+    successCriteria:
+    - condition: $statusCode == 409
+  - stepId: link-pending-seen-by-other-user
+    description: Get pending identity link details
+    operationId: getPendingIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    - name: link_id
+      in: path
+      value: $inputs.pending_link_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: link-confirm-uuid-mismatch
+    description: JWT UUID mismatch on confirm (R10).
+    operationId: confirmIdentityLink
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        token: $inputs.foreign_link_token
+    successCriteria:
+    - condition: $statusCode == 403
+- workflowId: J2-survey-delete-failure-paths
+  summary: Administer intake surveys (failure paths)
+  description: Negative paths for journey J2 (Administer intake surveys), from requirements R20. Each step asserts
+    the documented 4xx status (and the error code where the requirement names one). No negative call changes state.
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: delete-survey-with-responses
+    description: The J2 survey now has J3's response.
+    operationId: deleteAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 409
+- workflowId: J3-submit-and-locking-failure-paths
+  summary: Requester completes and submits a survey response (failure paths)
+  description: Negative paths for journey J3 (Requester completes and submits a survey response), from requirements
+    R14, R15, R16, R33. Each step asserts the documented 4xx status (and the error code where the requirement names
+    one). No negative call changes state.
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: read-response
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: intake-sets-ready-for-review
+    description: Intake may only set draft or submitted (R14).
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-response.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: ready_for_review
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: intake-sets-unknown-status
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-response.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: bogus_status
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: submit-again
+    description: Submit is only allowed from draft or needs_revision (R15). Run while the response is not draft.
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-response.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: submitted
+    successCriteria:
+    - condition: $statusCode == 409
+  - stepId: patch-without-if-match
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /answers
+        value:
+          project_name: x
+    successCriteria:
+    - condition: $statusCode == 428
+    - condition: $response.body#/error == 'if_match_required'
+  - stepId: patch-with-stale-if-match
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: '0'
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /answers
+        value:
+          project_name: x
+    successCriteria:
+    - condition: $statusCode == 409
+    - condition: $response.body#/error == 'version_mismatch'
+- workflowId: J7-revision-failure-paths
+  summary: 'First triage: return a response for revision (failure paths)'
+  description: 'Negative paths for journey J7 (First triage: return a response for revision), from requirements
+    R16. Each step asserts the documented 4xx status (and the error code where the requirement names one). No negative
+    call changes state.'
+  dependsOn:
+  - J7-triage-returns-response-for-revision
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in
+          flow)
+  steps:
+  - stepId: revision-without-notes
+    description: Partial update survey response for triage
+    operationId: patchTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J7-triage-returns-response-for-revision.outputs.survey_response_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: needs_revision
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: triage-unknown-status
+    description: Partial update survey response for triage
+    operationId: patchTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J7-triage-returns-response-for-revision.outputs.survey_response_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /status
+        value: bogus_status
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+- workflowId: J4-promote-failure-paths
+  summary: 'First triage: promote a response to security review (failure paths)'
+  description: 'Negative paths for journey J4 (First triage: promote a response to security review), from requirements
+    R17, R21. Each step asserts the documented 4xx status (and the error code where the requirement names one).
+    No negative call changes state.'
+  dependsOn:
+  - J4-triage-promotes-response-to-review
+  - J7-triage-returns-response-for-revision
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in
+          flow)
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (not a reviewer-group member) (obtained out of band through
+          the J1 sign-in flow)
+  steps:
+  - stepId: promote-twice
+    description: The J4 response already has a threat model (R17 duplicate).
+    operationId: createThreatModelFromSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J4-triage-promotes-response-to-review.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 409
+  - stepId: promote-wrong-status
+    description: The J7 response is submitted, not ready_for_review (R17 not ready).
+    operationId: createThreatModelFromSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J7-triage-returns-response-for-revision.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 409
+  - stepId: non-member-reads-triage-response
+    description: Triage endpoints return 404 to non-members (R21); the list endpoint returns an empty list with
+      200.
+    operationId: getTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J4-triage-promotes-response-to-review.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: non-member-lists-triage-queue
+    description: List survey responses for triage
+    operationId: listTriageSurveyResponses
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total == 0
+- workflowId: J6-threat-model-failure-paths
+  summary: Security reviewer reviews, adds, and edits the threat model (failure paths)
+  description: Negative paths for journey J6 (Security reviewer reviews, adds, and edits the threat model), from
+    requirements R26, R33, R37. Each step asserts the documented 4xx status (and the error code where the requirement
+    names one). No negative call changes state.
+  dependsOn:
+  - J6-reviewer-builds-diagram-and-shares-model
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+      collaborator_provider:
+        type: string
+        description: Provider of the collaborator already on the ACL (from J6)
+      collaborator_provider_id:
+        type: string
+        description: Provider user id of that collaborator
+      collaborator_email:
+        type: string
+        description: Collaborator email
+      collaborator_display_name:
+        type: string
+        description: Collaborator display name
+  steps:
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: duplicate-principal
+    description: Same principal again with a different role (R26).
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: add
+        path: /authorization/-
+        value:
+          principal_type: user
+          provider: $inputs.collaborator_provider
+          provider_id: $inputs.collaborator_provider_id
+          email: $inputs.collaborator_email
+          display_name: $inputs.collaborator_display_name
+          role: reader
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: unknown-framework
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /threat_model_framework
+        value: NOT_A_FRAMEWORK
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: patch-without-if-match
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /description
+        value: no precondition
+    successCriteria:
+    - condition: $statusCode == 428
+    - condition: $response.body#/error == 'if_match_required'
+  - stepId: patch-with-stale-if-match
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: '0'
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /description
+        value: stale precondition
+    successCriteria:
+    - condition: $statusCode == 409
+    - condition: $response.body#/error == 'version_mismatch'
+- workflowId: J12-service-token-failure-paths
+  summary: Provision automation credentials and obtain a token (failure paths)
+  description: Negative paths for journey J12 (Provision automation credentials and obtain a token), from requirements
+    R1, R3. Each step asserts the documented 4xx status (and the error code where the requirement names one). No
+    negative call changes state.
+  dependsOn:
+  - J12-provision-automation-credentials
+  - J6-reviewer-edits-threat-model
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: get-service-token
+    description: Exchange OAuth credentials for JWT tokens
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $workflows.J12-provision-automation-credentials.outputs.client_id
+        client_secret: $workflows.J12-provision-automation-credentials.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+  - stepId: service-token-on-admin-route
+    description: Every /admin/* route rejects service-account tokens (R1).
+    operationId: listAdminUsers
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-service-token.outputs.access_token}
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: admin-direct-write-refused
+    description: direct_write is refused for administrator-owned credentials.
+    operationId: createCurrentUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: admin-direct-write
+        direct_write: true
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: create-plain-credential
+    description: 'Setup: credential without direct_write.'
+    operationId: createCurrentUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: no-direct-write
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      credential_id: $response.body#/id
+      client_id: $response.body#/client_id
+      client_secret: $response.body#/client_secret
+  - stepId: get-plain-token
+    description: Exchange OAuth credentials for JWT tokens
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $steps.create-plain-credential.outputs.client_id
+        client_secret: $steps.create-plain-credential.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      access_token: $response.body#/access_token
+  - stepId: write-without-direct-write
+    description: CCG write without direct_write (R3).
+    operationId: createThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$steps.get-plain-token.outputs.access_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Should be rejected
+        threat_type:
+        - Tampering
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: delete-plain-credential
+    description: Cleanup.
+    operationId: deleteCurrentUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: credential_id
+      in: path
+      value: $steps.create-plain-credential.outputs.credential_id
+    successCriteria:
+    - condition: $statusCode == 204
+- workflowId: J16-webhook-validation-failure-paths
+  summary: Register and operate a webhook subscription (failure paths)
+  description: Negative paths for journey J16 (Register and operate a webhook subscription), from requirements R38.
+    Each step asserts the documented 4xx status (and the error code where the requirement names one). No negative
+    call changes state.
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      denied_url:
+        type: string
+        description: A URL on the deny list (for example a loopback or private address)
+  steps:
+  - stepId: create-with-denied-url
+    description: Create webhook subscription
+    operationId: createWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Denied receiver
+        url: $inputs.denied_url
+        events:
+        - threat_model.created
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: create-with-malformed-url
+    description: Create webhook subscription
+    operationId: createWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Malformed receiver
+        url: not-a-url
+        events:
+        - threat_model.created
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: create-with-short-secret
+    description: Secret must be 16-128 characters.
+    operationId: createWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Short secret
+        url: https://example.com/hook
+        events:
+        - threat_model.created
+        secret: short
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+- workflowId: J17-addon-validation-failure-paths
+  summary: Invoke an addon (failure paths)
+  description: Negative paths for journey J17 (Invoke an addon), from requirements R39. Each step asserts the documented
+    4xx status (and the error code where the requirement names one). No negative call changes state.
+  dependsOn:
+  - J6-reviewer-builds-diagram-and-shares-model
+  - J16-register-and-operate-webhook
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for the invoking user (obtained out of band through the J1 sign-in flow)
+      delivery_signature:
+        type: string
+        description: HMAC signature header for the receiver callback
+  steps:
+  - stepId: register-addon
+    description: Setup.
+    operationId: createAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Validation addon
+        webhook_id: $workflows.J16-register-and-operate-webhook.outputs.webhook_id
+        objects:
+        - threat_model
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      addon_id: $response.body#/id
+  - stepId: invoke-unsupported-object-type
+    description: object_type must be in the addon's objects list.
+    operationId: invokeAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    requestBody:
+      contentType: application/json
+      payload:
+        threat_model_id: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+        object_type: diagram
+        object_id: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.diagram_id
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: callback-invalid-status
+    description: Update webhook delivery status
+    operationId: updateWebhookDeliveryStatus
+    parameters:
+    - name: delivery_id
+      in: path
+      value: $workflows.J16-register-and-operate-webhook.outputs.delivery_id
+    - name: X-Webhook-Signature
+      in: header
+      value: $inputs.delivery_signature
+    requestBody:
+      contentType: application/json
+      payload:
+        status: bogus
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: callback-percent-out-of-range
+    description: Update webhook delivery status
+    operationId: updateWebhookDeliveryStatus
+    parameters:
+    - name: delivery_id
+      in: path
+      value: $workflows.J16-register-and-operate-webhook.outputs.delivery_id
+    - name: X-Webhook-Signature
+      in: header
+      value: $inputs.delivery_signature
+    requestBody:
+      contentType: application/json
+      payload:
+        status: in_progress
+        status_percent: 101
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: unregister-addon
+    description: Cleanup.
+    operationId: deleteAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    successCriteria:
+    - condition: $statusCode == 204
