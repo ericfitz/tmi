@@ -227,6 +227,34 @@ func (s *Server) UpdateProject(c *gin.Context, projectId openapi_types.UUID, _ U
 		return
 	}
 
+	// A project update may move the project to another team. The initial
+	// authorization check covers the current team, so check the destination
+	// team separately before accepting a cross-team move.
+	existingTeamID, teamErr := GetProjectTeamID(ctx, projectId.String())
+	if teamErr != nil {
+		if errors.Is(teamErr, gorm.ErrRecordNotFound) {
+			HandleRequestError(c, NotFoundError("Project not found"))
+			return
+		}
+		logger.Error("Failed to get project team for authorization: %v", teamErr)
+		HandleRequestError(c, ServerError("Failed to check authorization"))
+		return
+	}
+	if existingTeamID != req.TeamId.String() {
+		destinationAuthorized, destinationErr := IsTeamMemberOrAdmin(
+			ctx, req.TeamId.String(), userUUID, c,
+		)
+		if destinationErr != nil {
+			logger.Error("Failed to check destination team authorization: %v", destinationErr)
+			HandleRequestError(c, ServerError("Failed to check authorization"))
+			return
+		}
+		if !destinationAuthorized {
+			HandleRequestError(c, ForbiddenError("You must be a member of the destination team to move this project"))
+			return
+		}
+	}
+
 	// Sanitize text fields (defense-in-depth)
 	req.Name = SanitizePlainText(req.Name)
 	req.Description = SanitizeOptionalString(req.Description)
