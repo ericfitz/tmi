@@ -36,7 +36,7 @@ unsuppressed deliveries to subscription 25603436 during one invocation).
 Option 1. Rules:
 
 - `addon_id` is accepted on `POST /me/client_credentials`, `POST /admin/users/{user_id}/client_credentials`
-  and `POST /admin/automation_accounts`; returned on `ClientCredentialResponse` and `ClientCredentialInfo`.
+  and `POST /admin/users/automation` (erratum 2026-12-04, #1301: originally written as `/admin/automation_accounts`; the spec and server have always used `/admin/users/automation`); returned on `ClientCredentialResponse` and `ClientCredentialInfo`.
 - It requires `direct_write=true` and an existing addon; otherwise 400 `invalid_request`. Only a
   direct_write token can cause events, so the link is meaningless without it.
 - Not a foreign key. Deleting the addon leaves the credential valid; the link just stops suppressing.

@@ -1350,7 +1350,9 @@ func processMappedAnswers(answers []SurveyAnswerRow) mappedAnswerResult {
 
 // createThreatModelFromResponse builds and creates a ThreatModel from a survey
 // response's answers, mapping fields according to mapsToTmField directives.
-func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse) (*ThreatModel, error) {
+// reviewer is the promoting triager; it becomes the threat model's default
+// security reviewer (a second triage may reassign it via PATCH).
+func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse, reviewer *User) (*ThreatModel, error) {
 	logger := slogging.Get()
 
 	// Step 1: Get all answers
@@ -1417,9 +1419,10 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 		},
 	}
 
-	// Apply security reviewer rule — reviewer is nil at creation time;
-	// assignment is a separate triage step via PATCH /threat_models/{id}
-	authorizations = ApplySecurityReviewerRule(authorizations, nil)
+	// Apply security reviewer rule — the promoting triager is the default
+	// security reviewer and so receives the owner role (#1301 C4). The
+	// response's ReviewedBy is deliberately not used; it is not reliably set.
+	authorizations = ApplySecurityReviewerRule(authorizations, reviewer)
 
 	// Step 6: Copy confidentiality
 	isConfidential := response.IsConfidential
@@ -1434,7 +1437,7 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 		Description:      mapped.description,
 		IssueUri:         mapped.issueURI,
 		IsConfidential:   isConfidential,
-		SecurityReviewer: nil,
+		SecurityReviewer: reviewer,
 		Status:           &defaultStatus,
 		StatusUpdated:    &now,
 		CreatedAt:        &now,
@@ -1552,7 +1555,8 @@ func (s *Server) CreateThreatModelFromSurveyResponse(c *gin.Context, surveyRespo
 	}
 
 	// Step 5: Create threat model from response
-	createdTM, err := createThreatModelFromResponse(ctx, response)
+	reviewer := user.ToUser()
+	createdTM, err := createThreatModelFromResponse(ctx, response, &reviewer)
 	if err != nil {
 		logger.WithContext(c).Error("failed to create threat model from survey response %s: %v", surveyResponseId.String(), err)
 		HandleRequestError(c, WriteErrorToRequestError(err, "Failed to create threat model"))
