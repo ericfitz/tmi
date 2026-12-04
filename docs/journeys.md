@@ -14,7 +14,7 @@ Surface coverage: 319 of 335 operations covered by 17 journeys.
 | 2 | J2: Administer intake surveys | administrator | J1 | high |
 | 3 | J3: Requester completes and submits a survey response | requester | J1, J2 | critical |
 | 4 | J4: First triage: promote a response to security review | security reviewer | J3 | critical |
-| 5 | J5: Second triage: prioritize the review and assign a reviewer | security reviewer | J4 | high |
+| 5 | J5: Second triage: prioritize the review and reassign the reviewer | security reviewer | J4 | high |
 | 6 | J6: Security reviewer reviews, adds, and edits the threat model | security reviewer | J4, J5 | critical |
 | 7 | J7: First triage: return a response for revision | security reviewer, requester | J3 | high |
 | 8 | J8: Edit a diagram collaboratively in real time | collaborator | J6 | high |
@@ -123,7 +123,7 @@ Evidence:
 - **Depends on:** J3 (Requester completes and submits a survey response)
 - **Entry point:** `GET /triage/survey_responses; PATCH /triage/survey_responses/{id} (/status ready_for_review); POST /triage/survey_responses/{id}/create_threat_model`
 
-A security reviewer (Security Reviewers for non-confidential, Confidential Project Reviewers for confidential responses; no administrator bypass) lists the triage queue, reads a submitted response and its triage notes, records notes, sets status ready_for_review, then calls create_threat_model. Outcome: a threat model is created (owner = requester, answers mapped to fields and metadata, confidential flag copied, status not_started, no security reviewer yet) and the response becomes review_created with created_threat_model_id; a second call or a wrong status returns 409.
+A security reviewer (Security Reviewers for non-confidential, Confidential Project Reviewers for confidential responses; no administrator bypass) lists the triage queue, reads a submitted response and its triage notes, records notes, sets status ready_for_review, then calls create_threat_model. Outcome: a threat model is created (owner = requester, answers mapped to fields and metadata, confidential flag copied, status not_started, security reviewer defaulting to the promoting triager, who also receives the owner role) and the response becomes review_created with created_threat_model_id; a second call or a wrong status returns 409.
 
 Why it matters: Converts an intake request into the artifact the whole service exists to produce.
 
@@ -146,18 +146,18 @@ Evidence:
 - `api-schema/tmi-openapi.json:47924`
 - `api-schema/tmi-openapi.json:48402`
 
-## J5: Second triage: prioritize the review and assign a reviewer
+## J5: Second triage: prioritize the review and reassign the reviewer
 
 - **Actor:** security reviewer
 - **Rank:** 5 (high)
 - **Depends on:** J4 (First triage: promote a response to security review)
-- **Entry point:** `GET /threat_models?security_reviewer=is:null; PATCH /threat_models/{id} (/security_reviewer, /status)`
+- **Entry point:** `GET /threat_models?status=...; PATCH /threat_models/{id} (/security_reviewer, /status)`
 
-After promotion, a reviewer lists threat models still waiting for review (security_reviewer is:null, status filter), orders them, and assigns a security reviewer and updates the status by PATCHing the threat model. Outcome: security_reviewer is set, the reviewer is automatically added to the authorization list with the owner role (protected from removal), and status_updated advances. Clearing or changing the reviewer re-applies the rule.
+After promotion, the promoting triager is already the threat model's security reviewer (the default). In second triage, a reviewer lists threat models waiting for review (status filter; security_reviewer is:null finds any whose reviewer was cleared), orders them, and may reassign the security reviewer and update the status by PATCHing the threat model. Outcome: security_reviewer is the newly assigned user, who is automatically added to the authorization list with the owner role (protected from removal), and status_updated advances. Clearing or changing the reviewer re-applies the rule.
 
 Why it matters: Gates when and by whom each review is performed; the assignment drives reviewer authority on the threat model.
 
-Gaps: Prioritization is part of the intended process but is not supported by the API today: neither ThreatModel nor SurveyResponse has a priority field, so the testable part of this journey is reviewer assignment. Tracked in #1300. Prioritization has no field: ThreatModel and SurveyResponse have no priority (only Threat.priority exists), and ThreatModel.status is a free-form string (not_started default; examples only). Ordering must use status, created/modified filters or metadata. Docs say assignment is "a separate triage step via PATCH /threat_models/{id}" (survey_handlers.go:1419) but no wiki page documents the second triage; the 2026-03-14 spec says ReviewedBy becomes the TM security reviewer yet the code sets SecurityReviewer nil (survey_handlers.go:1437).
+Gaps: Prioritization is part of the intended process but is not supported by the API today: neither ThreatModel nor SurveyResponse has a priority field, so the testable part of this journey is reviewer reassignment. Tracked in #1300. Prioritization has no field: ThreatModel and SurveyResponse have no priority (only Threat.priority exists), and ThreatModel.status is a free-form string (not_started default; examples only). Ordering must use status, created/modified filters or metadata. No wiki page documents the second triage. The earlier conflict over the initial reviewer (2026-03-14 spec says ReviewedBy; code set nil) was resolved per #1301: promotion defaults the reviewer to the promoting triager.
 
 Requirements:
 
@@ -179,7 +179,7 @@ Evidence:
 
 - **Actor:** security reviewer
 - **Rank:** 6 (critical)
-- **Depends on:** J4 (First triage: promote a response to security review), J5 (Second triage: prioritize the review and assign a reviewer)
+- **Depends on:** J4 (First triage: promote a response to security review), J5 (Second triage: prioritize the review and reassign the reviewer)
 - **Entry point:** `GET /threat_models/{id}; PATCH /threat_models/{id}; POST /threat_models/{id}/threats; POST .../assets; POST .../documents; POST .../repositories; POST .../notes; POST .../diagrams; POST .../metadata`
 
 The assigned reviewer opens the threat model and reviews and edits its content: description, framework (CIA, STRIDE, LINDDUN, DIE, PLOT4ai) and status; threats (single and bulk; severity canonical values); assets; documents; source repositories; notes; diagrams (create and PUT cells, DFD model); and metadata on the threat model and on each child. Also shares it via the authorization list, reads per-entity audit trails, rolls back versions and restores deleted entities. Outcome: the model is complete and consistent; REST writes use If-Match (409 version_mismatch, 428 if_match_required); owner outranks the ACL, duplicates are rejected, and server-controlled fields are immutable. Direct creation (POST /threat_models) is an alternate entry point.
@@ -665,7 +665,7 @@ These belong to no single journey.
       "id": "J4",
       "name": "First triage: promote a response to security review",
       "actor": "security reviewer",
-      "narrative": "A security reviewer (Security Reviewers for non-confidential, Confidential Project Reviewers for confidential responses; no administrator bypass) lists the triage queue, reads a submitted response and its triage notes, records notes, sets status ready_for_review, then calls create_threat_model. Outcome: a threat model is created (owner = requester, answers mapped to fields and metadata, confidential flag copied, status not_started, no security reviewer yet) and the response becomes review_created with created_threat_model_id; a second call or a wrong status returns 409.",
+      "narrative": "A security reviewer (Security Reviewers for non-confidential, Confidential Project Reviewers for confidential responses; no administrator bypass) lists the triage queue, reads a submitted response and its triage notes, records notes, sets status ready_for_review, then calls create_threat_model. Outcome: a threat model is created (owner = requester, answers mapped to fields and metadata, confidential flag copied, status not_started, security reviewer defaulting to the promoting triager, who also receives the owner role) and the response becomes review_created with created_threat_model_id; a second call or a wrong status returns 409.",
       "entry_point": "GET /triage/survey_responses; PATCH /triage/survey_responses/{id} (/status ready_for_review); POST /triage/survey_responses/{id}/create_threat_model",
       "evidence": [
         "wiki:Surveys-and-Intake.md:67",
@@ -702,10 +702,10 @@ These belong to no single journey.
     },
     {
       "id": "J5",
-      "name": "Second triage: prioritize the review and assign a reviewer",
+      "name": "Second triage: prioritize the review and reassign the reviewer",
       "actor": "security reviewer",
-      "narrative": "After promotion, a reviewer lists threat models still waiting for review (security_reviewer is:null, status filter), orders them, and assigns a security reviewer and updates the status by PATCHing the threat model. Outcome: security_reviewer is set, the reviewer is automatically added to the authorization list with the owner role (protected from removal), and status_updated advances. Clearing or changing the reviewer re-applies the rule.",
-      "entry_point": "GET /threat_models?security_reviewer=is:null; PATCH /threat_models/{id} (/security_reviewer, /status)",
+      "narrative": "After promotion, the promoting triager is already the threat model's security reviewer (the default). In second triage, a reviewer lists threat models waiting for review (status filter; security_reviewer is:null finds any whose reviewer was cleared), orders them, and may reassign the security reviewer and update the status by PATCHing the threat model. Outcome: security_reviewer is the newly assigned user, who is automatically added to the authorization list with the owner role (protected from removal), and status_updated advances. Clearing or changing the reviewer re-applies the rule.",
+      "entry_point": "GET /threat_models?status=...; PATCH /threat_models/{id} (/security_reviewer, /status)",
       "evidence": [
         "docs/superpowers/specs/2026-04-04-security-reviewer-filter-design.md#Background",
         "docs/superpowers/specs/2026-03-14-create-threat-model-from-survey-design.md#Step 5: Build Authorization & Access Control",
@@ -732,7 +732,7 @@ These belong to no single journey.
         "updateThreatModel"
       ],
       "user_supplied": false,
-      "evidence_gaps": "Prioritization is part of the intended process but is not supported by the API today: neither ThreatModel nor SurveyResponse has a priority field, so the testable part of this journey is reviewer assignment. Tracked in #1300. Prioritization has no field: ThreatModel and SurveyResponse have no priority (only Threat.priority exists), and ThreatModel.status is a free-form string (not_started default; examples only). Ordering must use status, created/modified filters or metadata. Docs say assignment is \"a separate triage step via PATCH /threat_models/{id}\" (survey_handlers.go:1419) but no wiki page documents the second triage; the 2026-03-14 spec says ReviewedBy becomes the TM security reviewer yet the code sets SecurityReviewer nil (survey_handlers.go:1437).",
+      "evidence_gaps": "Prioritization is part of the intended process but is not supported by the API today: neither ThreatModel nor SurveyResponse has a priority field, so the testable part of this journey is reviewer reassignment. Tracked in #1300. Prioritization has no field: ThreatModel and SurveyResponse have no priority (only Threat.priority exists), and ThreatModel.status is a free-form string (not_started default; examples only). Ordering must use status, created/modified filters or metadata. No wiki page documents the second triage. The earlier conflict over the initial reviewer (2026-03-14 spec says ReviewedBy; code set nil) was resolved per #1301: promotion defaults the reviewer to the promoting triager.",
       "unsupported_steps": [
         "prioritize the review (no priority field; #1300)"
       ]

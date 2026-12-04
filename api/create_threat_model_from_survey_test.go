@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseCollectionAnswer_Repositories(t *testing.T) {
@@ -274,7 +275,7 @@ func TestCreateThreatModelFromResponse_DefaultStatus(t *testing.T) {
 		Owner:    &owner,
 	}
 
-	createdTM, err := createThreatModelFromResponse(t.Context(), response)
+	createdTM, err := createThreatModelFromResponse(t.Context(), response, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, createdTM)
 	assert.NotNil(t, createdTM.Status, "status should not be nil for survey-created threat models")
@@ -282,7 +283,7 @@ func TestCreateThreatModelFromResponse_DefaultStatus(t *testing.T) {
 	assert.NotNil(t, createdTM.StatusUpdated, "status_updated should be set")
 }
 
-func TestCreateThreatModelFromResponse_SecurityReviewerNil(t *testing.T) {
+func TestCreateThreatModelFromResponse_NilReviewerLeavesUnset(t *testing.T) {
 	// Save and restore global stores
 	origTMStore := ThreatModelStore
 	origAnswerStore := GlobalSurveyAnswerStore
@@ -331,10 +332,10 @@ func TestCreateThreatModelFromResponse_SecurityReviewerNil(t *testing.T) {
 		ReviewedBy: &reviewer,
 	}
 
-	createdTM, err := createThreatModelFromResponse(t.Context(), response)
+	createdTM, err := createThreatModelFromResponse(t.Context(), response, nil)
 	assert.NoError(t, err)
 	assert.NotNil(t, createdTM)
-	assert.Nil(t, createdTM.SecurityReviewer, "security_reviewer should be nil on creation, not auto-assigned from ReviewedBy")
+	assert.Nil(t, createdTM.SecurityReviewer, "a nil reviewer leaves security_reviewer unset; ReviewedBy is never used")
 }
 
 func TestProcessMappedAnswers_EmptyValuesFiltered(t *testing.T) {
@@ -360,4 +361,94 @@ func TestProcessMappedAnswers_EmptyValuesFiltered(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, emptyCount, "should have 3 entries with empty values")
+}
+
+// TestCreateThreatModelFromSurveyResponse_DefaultsSecurityReviewerToPromoter
+// verifies that promotion sets the new threat model's security reviewer to the
+// promoting triager (the caller), not to the response's ReviewedBy, and that the
+// reviewer holds the owner role while the requester stays owner (#1301 C4).
+func TestCreateThreatModelFromSurveyResponse_DefaultsSecurityReviewerToPromoter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	origTMStore := ThreatModelStore
+	origAnswerStore := GlobalSurveyAnswerStore
+	origSurveyStore := GlobalSurveyStore
+	origAssetStore := GlobalAssetRepository
+	origDocStore := GlobalDocumentRepository
+	origRepoStore := GlobalRepositoryRepository
+	origResponseStore := GlobalSurveyResponseStore
+	defer func() {
+		ThreatModelStore = origTMStore
+		GlobalSurveyAnswerStore = origAnswerStore
+		GlobalSurveyStore = origSurveyStore
+		GlobalAssetRepository = origAssetStore
+		GlobalDocumentRepository = origDocStore
+		GlobalRepositoryRepository = origRepoStore
+		GlobalSurveyResponseStore = origResponseStore
+	}()
+
+	tmStore := &MockThreatModelStore{data: make(map[string]ThreatModel)}
+	ThreatModelStore = tmStore
+	GlobalSurveyAnswerStore = &mockSurveyAnswerStore{}
+	GlobalSurveyStore = nil
+	GlobalAssetRepository = nil
+	GlobalDocumentRepository = nil
+	GlobalRepositoryRepository = nil
+
+	responseID := uuid.New()
+	readyStatus := ResponseStatusReadyForReview
+	requester := &User{
+		PrincipalType: UserPrincipalTypeUser,
+		Provider:      "tmi",
+		ProviderId:    "alice-provider-id",
+		Email:         "alice@example.com",
+	}
+	// ReviewedBy is deliberately a third user: it must not become the reviewer.
+	otherReviewer := &User{
+		PrincipalType: UserPrincipalTypeUser,
+		Provider:      "tmi",
+		ProviderId:    "bob-provider-id",
+		Email:         "bob@example.com",
+	}
+	GlobalSurveyResponseStore = &mockSurveyResponseStore{
+		responses: map[uuid.UUID]*SurveyResponse{
+			responseID: {
+				Id:             &responseID,
+				Status:         &readyStatus,
+				Owner:          requester,
+				ReviewedBy:     otherReviewer,
+				IsConfidential: new(bool),
+			},
+		},
+		accessMap: map[string]AuthorizationRole{responseID.String() + ":user-123": AuthorizationRoleOwner},
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/triage/survey_responses/"+responseID.String()+"/create_threat_model", nil)
+	triager := asTriageUser(t, c, GroupSecurityReviewers)
+
+	(&Server{}).CreateThreatModelFromSurveyResponse(c, responseID)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+	require.Len(t, tmStore.data, 1)
+	var createdTM ThreatModel
+	for _, tm := range tmStore.data {
+		createdTM = tm
+	}
+
+	require.NotNil(t, createdTM.SecurityReviewer, "security_reviewer should default to the promoting triager")
+	assert.Equal(t, triager.IdP, createdTM.SecurityReviewer.Provider)
+	assert.Equal(t, triager.ProviderID, createdTM.SecurityReviewer.ProviderId)
+	assert.Equal(t, triager.Email, string(createdTM.SecurityReviewer.Email))
+
+	require.NotNil(t, createdTM.Authorization)
+	roles := map[string]AuthorizationRole{}
+	for _, a := range *createdTM.Authorization {
+		roles[a.ProviderId] = a.Role
+	}
+	assert.Equal(t, RoleOwner, roles[triager.ProviderID], "promoting triager must hold owner role")
+	assert.Equal(t, RoleOwner, roles[requester.ProviderId], "requester must remain owner")
+	assert.NotContains(t, roles, otherReviewer.ProviderId, "ReviewedBy must not be granted access")
+	assert.Equal(t, requester.ProviderId, createdTM.Owner.ProviderId)
 }

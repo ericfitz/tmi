@@ -23,6 +23,7 @@ arazzo-parameter:
 - $.workflows[3].steps[2].parameters[0].name
 - $.workflows[3].steps[3].parameters[0].name
 - $.workflows[3].steps[4].parameters[0].name
+- $.workflows[3].steps[5].parameters[0].name
 - $.workflows[4].steps[0].parameters[0].name
 - $.workflows[4].steps[1].parameters[0].name
 - $.workflows[4].steps[2].parameters[0].name

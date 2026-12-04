@@ -57,7 +57,7 @@ One happy path per journey plus the failure scenarios that qualify under the tie
 | J2 Administer intake surveys | 2 / high | 2 | One tier-qualifying failure (S2: referential integrity across survey and responses, with Oracle cascade divergence). Admin-only access is covered once, in J10-S2. |
 | J3 Requester completes and submits a survey response | 3 / critical | 3 | Tier-qualifying failures: the intake/triage authorization boundary (S2) and role boundaries (S3). |
 | J4 First triage: promote a response to security review | 4 / critical | 3 | Tier-qualifying failures: reviewer-group tenancy (S2) and at-most-once creation (S3). Mid-sequence rollback is unobservable at this boundary. |
-| J5 Second triage: prioritize the review and assign a reviewer | 5 / high | 2 | Prioritization is unsupported (no priority field; GitHub issue #1300). No scenario is planned for it; only reviewer assignment is tested. One tier-qualifying failure (S2: the reviewer authorization rule). |
+| J5 Second triage: prioritize the review and reassign the reviewer | 5 / high | 2 | Prioritization is unsupported (no priority field; GitHub issue #1300). No scenario is planned for it; only reviewer reassignment is tested. One tier-qualifying failure (S2: the reviewer authorization rule). |
 | J6 Security reviewer reviews, adds, and edits the threat model | 6 / critical | 5 | Tier-qualifying failures: concurrent stale write (S2), role and owner-precedence boundaries (S3), ownership transfer (S4), restore/rollback across the audit snapshot boundary (S5). |
 | J7 First triage: return a response for revision | 7 / high | 2 | One tier-qualifying failure (S2: requester/triage boundary). The missing-revision_notes case is validation and is pushed down. |
 | J8 Edit a diagram collaboratively in real time | 8 / high | 4 | Tier-qualifying failures: ticket replay, expiry and access (S2), concurrent conflict and resync (S3), reader authorization (S4). The 90 s idle close (R31) is unobservable at acceptable cost. |
@@ -119,7 +119,7 @@ Action: `keep` means the existing test already is the scenario (assess it, do no
 | J4-S1 | First triage promotes a submitted response: a threat model is created for the requester and the response becomes review_created | p0 | medium | both | R17, R21 | missing | add |
 | J4-S2 | Triage is closed to everyone outside the matching reviewer group, administrators included | p0 | medium | both | R21 | covered | extend |
 | J4-S3 | create_threat_model refuses a response that is not ready and refuses a second call, leaving one threat model | p0 | medium | both | R17, R15 | missing | add |
-| J5-S1 | Second triage assigns a security reviewer: the reviewer gains owner access and the model leaves the unassigned queue | p0 | medium | both | R33 | missing | add |
+| J5-S1 | Second triage reassigns the security reviewer: the promoter is the default reviewer, and the new reviewer gains owner access | p0 | medium | both | R33 | missing | add |
 | J5-S2 | The assigned security reviewer cannot be dropped from the authorization list, and reassignment re-applies the rule | p1 | medium | journey | - | missing | add |
 | J6-S1 | A reviewer builds out a threat model end to end and reads back exactly what was written | p0 | high | both | R23, R27, R36 | weak | extend |
 | J6-S2 | A write with a stale version is rejected and loses nothing | p0 | low | both | R33 | missing | add |
@@ -587,7 +587,7 @@ Depends on: J3. Tier-qualifying failures: reviewer-group tenancy (S2) and at-mos
   - the response reports status review_created and created_threat_model_id equal to the new id (R17: status review_created)
   - the response owner owns the threat model: the requester's GET answers 200 and owner is the requester
   - the threat model copies is_confidential, has status not_started, and carries the mapped answers as fields and metadata
-  - security_reviewer on the new threat model: assert the value the code produces (null) and reference conflict C4; do not assert the 2026-03-14 design's ReviewedBy mapping
+  - security_reviewer on the new threat model: assert the promoting triager (the caller) is the security_reviewer and holds the owner role in authorization (conflict C4, resolved per #1301); do not use the response's ReviewedBy
 - Negative assertions:
   - exactly one threat model exists for the response (invariant: A threat model is created at most once per survey response)
   - the reviewer is not the owner of the threat model
@@ -654,11 +654,11 @@ Depends on: J3. Tier-qualifying failures: reviewer-group tenancy (S2) and at-mos
 - New helpers: framework.AddGroupMemberViaAPI(adminClient, groupID, userID) with t.Cleanup removal
 - Open assumptions: T1, T3, T6, T7, T8, S5, S7, N1, N4, S4
 
-#### J5: Second triage: prioritize the review and assign a reviewer
+#### J5: Second triage: prioritize the review and reassign the reviewer
 
-Depends on: J4. Prioritization is unsupported (no priority field; GitHub issue #1300). No scenario is planned for it; only reviewer assignment is tested. One tier-qualifying failure (S2: the reviewer authorization rule).
+Depends on: J4. Prioritization is unsupported (no priority field; GitHub issue #1300). No scenario is planned for it; only reviewer reassignment is tested. One tier-qualifying failure (S2: the reviewer authorization rule).
 
-**J5-S1 — Second triage assigns a security reviewer: the reviewer gains owner access and the model leaves the unassigned queue**
+**J5-S1 — Second triage reassigns the security reviewer: the promoter is the default reviewer, and the new reviewer gains owner access**
 
 - Priority p0, cost medium, provenance both, requirements: R33
 - Existing coverage: missing; action: add. No workflow test references security_reviewer.
@@ -674,19 +674,19 @@ Depends on: J4. Prioritization is unsupported (no priority field; GitHub issue #
   - [compose] a survey response in ready_for_review
   - [compose] a threat model created from a survey response
 - Steps:
-  - as reviewer, GET /threat_models?security_reviewer=is:null
-  - PATCH /threat_models/{id} setting /security_reviewer to the reviewer and /status, with If-Match set to the current version
+  - as the promoting reviewer, GET /threat_models/{id} (security_reviewer is the promoter)
+  - PATCH /threat_models/{id} setting /security_reviewer to a second Security Reviewers member and /status, with If-Match set to the current version
   - GET /threat_models/{id}
-  - GET /threat_models?security_reviewer=is:null again
+  - GET /threat_models?security_reviewer=is:null (the model is not in the unassigned list at any point)
 - Assertions:
-  - the new threat model is in the unassigned list before assignment
+  - before the PATCH the security reviewer is the promoting triager, who holds the owner role
   - PATCH answers 200 and the ETag version advances
-  - security_reviewer is the assigned user and the authorization list contains that user with the owner role
+  - security_reviewer is the newly assigned user and the authorization list contains that user with the owner role
   - status_updated is later than before the PATCH
 - Negative assertions:
-  - after assignment the threat model is absent from the security_reviewer=is:null list
-  - the requester is still the owner (assignment does not transfer ownership)
-  - prioritization is not asserted: there is no priority field (GitHub issue #1300); only reviewer assignment is testable
+  - the threat model is absent from the security_reviewer=is:null list before and after reassignment
+  - the requester is still the owner (reassignment does not transfer ownership)
+  - prioritization is not asserted: there is no priority field (GitHub issue #1300); only reviewer reassignment is testable
   - plus the two policy assertions (no 500; documented status only)
 - Determinism: compare status_updated values returned by the server; do not sleep to separate timestamps
 - New helpers: framework.AddGroupMemberViaAPI(adminClient, groupID, userID) with t.Cleanup removal
@@ -2007,7 +2007,7 @@ Suite-level finding outside the journey set: `test/integration/workflows/timmy_q
 | 1 | contradicted | R33 / C1 | Wiki says a missing If-Match returns 428; code and spec return it only when server.require_if_match is true (default false). Touches J6-S2, J5-S1, X-S1, X-S3. |
 | 2 | contradicted | R10 / C2 | Wiki says the first confirm returns 204; the spec documents 201 and identity_link_test.go asserts 201. Touches J1-S2, X-S3. |
 | 3 | contradicted | R12 / C3 | Wiki says unlinking the primary identity returns 422; deleteMyIdentity documents no 422 and the handler has no primary branch. Touches J1-S4. |
-| 4 | contradicted | (no R) / C4 | 2026-03-14 design says ReviewedBy becomes the threat model's security reviewer; api/survey_handlers.go:1437 sets SecurityReviewer nil. Touches J4-S1, J5-S1. |
+| 4 | contradicted | (no R) / C4 | 2026-03-14 design says ReviewedBy becomes the threat model's security reviewer; api/survey_handlers.go:1437 set SecurityReviewer nil; resolved per #1301 (promoter is the default reviewer). Touches J4-S1, J5-S1. |
 | 5 | contradicted | (no R) / C5 | 2026-09-16 ADR names POST /admin/automation_accounts; the spec path is POST /admin/users/automation. Touches J12-S1, J14-S1, J14-S3. |
 | 6 | misleading | timmy_query_pipeline_test.go | Unconditional t.Skip at :64 (TestDecomposerIntegration can never fail). Maps to no approved journey; suite-level finding. |
 | 7 | untested | R6, R8, R13, R28 (J1, critical) | Absolute session lifetime, second-IdP 409, link audit row, internal_uuid never exposed. |
@@ -2091,10 +2091,10 @@ Nothing was executed, so each conflict is stated with both readings and `verdict
 - Reading B (code defect): A guard and a documented 422 were intended and are missing; an id that resolves to the primary identity would get 404 instead.
 - Touches: J1-S4
 
-**C4** (requirement: none in corpus; authority: unrated (design spec not in the requirements corpus); verdict: undetermined)
+**C4** (requirement: none in corpus; authority: unrated (design spec not in the requirements corpus); verdict: resolved per #1301, Reading B)
 
 - Document: docs/superpowers/specs/2026-03-14-create-threat-model-from-survey-design.md (Step 5, line 147): `if ReviewedBy is set on the response, set as TM SecurityReviewer`, then apply the security reviewer rule.
-- Code: api/survey_handlers.go:1437 builds the threat model with `SecurityReviewer: nil`. The confirmed J4 narrative also says `no security reviewer yet`.
+- Code: api/survey_handlers.go:1437 builds the threat model with `SecurityReviewer: nil`. Resolved per #1301: promotion now defaults the security reviewer to the promoting triager (the caller), not ReviewedBy.
 - Reading A (document stale): Assignment was deliberately moved to second triage (J5) and the design document predates that.
 - Reading B (code defect): The reviewer who promotes the response should become the security reviewer and the mapping was dropped.
 - Touches: J4-S1, J5-S1

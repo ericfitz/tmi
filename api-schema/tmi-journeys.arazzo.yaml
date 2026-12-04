@@ -418,8 +418,8 @@ workflows:
     confidential responses; no administrator bypass) lists the triage queue, reads a submitted response and its
     triage notes, records notes, sets status ready_for_review, then calls create_threat_model. Outcome: a threat
     model is created (owner = requester, answers mapped to fields and metadata, confidential flag copied, status
-    not_started, no security reviewer yet) and the response becomes review_created with created_threat_model_id;
-    a second call or a wrong status returns 409.'
+    not_started, security_reviewer defaulting to the promoting triager, who also holds the owner role) and the response
+    becomes review_created with created_threat_model_id; a second call or a wrong status returns 409.'
   dependsOn:
   - J3-requester-submits-survey-response
   inputs:
@@ -504,16 +504,29 @@ workflows:
     - condition: $statusCode == 201
     outputs:
       threat_model_id: $response.body#/threat_model_id
+  - stepId: read-created-threat-model
+    description: Retrieve the created threat model; the promoting triager is its default security reviewer
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/security_reviewer != null
   outputs:
     threat_model_id: $steps.create-threat-model.outputs.threat_model_id
     survey_response_id: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
-- workflowId: J5-assign-security-reviewer
-  summary: 'Second triage: prioritize the review and assign a reviewer (reviewer assignment only)'
-  description: 'After promotion, a reviewer lists threat models still waiting for review (security_reviewer is:null,
-    status filter), orders them, and assigns a security reviewer and updates the status by PATCHing the threat model.
-    Outcome: security_reviewer is set, the reviewer is automatically added to the authorization list with the owner
-    role (protected from removal), and status_updated advances. Clearing or changing the reviewer re-applies the
-    rule.'
+- workflowId: J5-reassign-security-reviewer
+  summary: 'Second triage: prioritize the review and reassign the reviewer (reviewer reassignment only)'
+  description: 'After promotion, the promoting triager is already the threat model''s security reviewer (the default).
+    In second triage a reviewer lists threat models waiting for review (status filter), orders them, and may reassign
+    the security reviewer and update the status by PATCHing the threat model. Outcome: security_reviewer is the newly
+    assigned user, who is automatically added to the authorization list with the owner role (protected from removal),
+    and status_updated advances. Clearing or changing the reviewer re-applies the rule.'
   dependsOn:
   - J4-triage-promotes-response-to-review
   inputs:
@@ -524,16 +537,16 @@ workflows:
         description: Bearer access token for a security reviewer (obtained out of band through the J1 sign-in flow)
       reviewer_provider:
         type: string
-        description: Provider of the user to assign
+        description: Provider of the new reviewer, a user other than the promoting triager
       reviewer_provider_id:
         type: string
-        description: Provider user id of the user to assign
+        description: Provider user id of the new reviewer
       reviewer_email:
         type: string
-        description: Email of the user to assign
+        description: Email of the new reviewer
       reviewer_display_name:
         type: string
-        description: Display name of the user to assign
+        description: Display name of the new reviewer
       review_status:
         type: string
         description: Threat model status to set (for example in_progress)
@@ -545,16 +558,13 @@ workflows:
     - name: Authorization
       in: header
       value: Bearer {$inputs.reviewer_token}
-    - name: security_reviewer
-      in: query
-      value: is:null
     - name: status
       in: query
       value: not_started
     successCriteria:
     - condition: $statusCode == 200
   - stepId: read-threat-model
-    description: Retrieve a threat model
+    description: Retrieve a threat model; the promoting triager is its default security reviewer
     operationId: getThreatModel
     parameters:
     - name: Authorization
@@ -565,9 +575,10 @@ workflows:
       value: $workflows.J4-triage-promotes-response-to-review.outputs.threat_model_id
     successCriteria:
     - condition: $statusCode == 200
+    - condition: $response.body#/security_reviewer != null
     outputs:
       etag: $response.header.ETag
-  - stepId: assign-reviewer
+  - stepId: reassign-reviewer
     description: Partially update a threat model
     operationId: patchThreatModel
     parameters:
@@ -596,7 +607,7 @@ workflows:
         value: $inputs.review_status
     successCriteria:
     - condition: $statusCode == 200
-    - condition: $response.body#/security_reviewer != null
+    - condition: $response.body#/security_reviewer/provider_id == $inputs.reviewer_provider_id
   outputs:
     threat_model_id: $workflows.J4-triage-promotes-response-to-review.outputs.threat_model_id
 - workflowId: J6-reviewer-edits-threat-model
@@ -611,7 +622,7 @@ workflows:
     the threat model edit and threat sub-flow.'
   dependsOn:
   - J4-triage-promotes-response-to-review
-  - J5-assign-security-reviewer
+  - J5-reassign-security-reviewer
   inputs:
     type: object
     properties:
@@ -629,7 +640,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     successCriteria:
     - condition: $statusCode == 200
     outputs:
@@ -643,7 +654,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     - name: If-Match
       in: header
       value: $steps.read-threat-model.outputs.etag
@@ -667,7 +678,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     requestBody:
       contentType: application/json
       payload:
@@ -689,7 +700,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     requestBody:
       contentType: application/json
       payload:
@@ -714,7 +725,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     - name: threat_id
       in: path
       value: $steps.create-threat.outputs.threat_id
@@ -731,7 +742,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     - name: threat_id
       in: path
       value: $steps.create-threat.outputs.threat_id
@@ -755,7 +766,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     requestBody:
       contentType: application/json
       payload:
@@ -776,7 +787,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     - name: limit
       in: query
       value: 50
@@ -791,14 +802,14 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+      value: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     - name: object_type
       in: query
       value: threat
     successCriteria:
     - condition: $statusCode == 200
   outputs:
-    threat_model_id: $workflows.J5-assign-security-reviewer.outputs.threat_model_id
+    threat_model_id: $workflows.J5-reassign-security-reviewer.outputs.threat_model_id
     threat_id: $steps.create-threat.outputs.threat_id
 - workflowId: J6-reviewer-adds-assets-documents-repositories-notes
   summary: Security reviewer reviews, adds, and edits the threat model (assets, documents, repositories, notes)
