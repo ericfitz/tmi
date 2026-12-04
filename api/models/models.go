@@ -700,6 +700,7 @@ type Addon struct {
 	Objects       StringArray       `gorm:""`
 	ThreatModelID NullableDBVarchar `gorm:"size:36;index"`
 	Parameters    JSONRaw           `gorm:""`
+	Version       int               `gorm:"not null;default:1"`
 
 	// Relationships
 	Webhook     WebhookSubscription `gorm:"foreignKey:WebhookID"`
@@ -715,6 +716,9 @@ func (Addon) TableName() string {
 func (a *Addon) BeforeCreate(tx *gorm.DB) error {
 	if a.ID == "" {
 		a.ID = DBVarchar(uuid.New().String())
+	}
+	if a.Version <= 0 {
+		a.Version = 1
 	}
 	return nil
 }

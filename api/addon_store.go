@@ -18,6 +18,7 @@ type Addon struct {
 	Objects       []string         `json:"objects,omitempty"`
 	ThreatModelID *uuid.UUID       `json:"threat_model_id,omitempty"`
 	Parameters    []AddonParameter `json:"parameters,omitempty"`
+	Version       int              `json:"version,omitempty"`
 }
 
 // AddonStore defines the interface for add-on storage operations
