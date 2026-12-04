@@ -16,3 +16,7 @@ The estack `test-integration:integration-test-plan` workflow produced TMI's firs
 6. Steps keep `Authorization: Bearer` header parameters, so the workflows can execute. vacuum's `arazzo-parameter` rule is suppressed only on those header nodes, via a generated ignore file; no rule is disabled.
 7. Doc/code conflicts found during planning are tracked in one grouped issue (#1301), for adjudication by the maintainer.
 8. The integration test plan is saved under `docs/superpowers/plans/`.
+
+## Amendment (human decision, Eric, 2026-12-04)
+
+Decision 2 is amended by the adjudication of #1301 C4. Promoting a survey sets the threat model's security reviewer to the promoting triager by default. Second triage can still reassign the reviewer, and will prioritize once #1300 lands. Journey 5 and its Arazzo workflow test reassignment, and assert the default reviewer after promotion.
