@@ -1219,7 +1219,7 @@
       ],
       "negative_assertions": [
         "exactly one threat model exists for the response (invariant: A threat model is created at most once per survey response)",
-        "the reviewer is not the owner of the threat model",
+        "the `owner` field stays the requester; the promoter's owner role comes from the authorization (ACL) entry, not the owner field",
         "no response in the scenario has status 500 (zero-500 policy); 503 appears only where the scenario asserts it",
         "every response status is documented for its operation in api-schema/tmi-openapi.json (AssertDocumentedStatus)"
       ],
@@ -1573,6 +1573,13 @@
           "rationale": "Group administration is journey J10, under test; composing it covers the membership-to-triage seam. Fallback if the API refuses built-in groups: newReviewerClient (inject), see N4."
         },
         {
+          "state": "a second user who is a member of Security Reviewers (the new reviewer)",
+          "method": "compose",
+          "via": "as administrator, POST /admin/groups/{Security Reviewers group id}/members with the second user's id",
+          "assert_established": "response is 201 and GET /triage/survey_responses answers 200 for the second user",
+          "rationale": "Group administration is journey J10, under test; composing it covers the membership-to-triage seam. Fallback if the API refuses built-in groups: newReviewerClient (inject), see N4."
+        },
+        {
           "state": "an active survey",
           "method": "compose",
           "via": "as administrator, POST /admin/surveys with framework.NewSurveyFixture().WithStatus(\"active\")",
@@ -1612,7 +1619,7 @@
         "as the promoting reviewer, GET /threat_models/{id} (security_reviewer is the promoter)",
         "PATCH /threat_models/{id} setting /security_reviewer to a second Security Reviewers member and /status, with If-Match set to the current version",
         "GET /threat_models/{id}",
-        "GET /threat_models?security_reviewer=is:null (the model is not in the unassigned list at any point)"
+        "GET /threat_models?security_reviewer=is:null after the PATCH"
       ],
       "assertions": [
         "before the PATCH the security reviewer is the promoting triager, who holds the owner role",
@@ -1621,7 +1628,7 @@
         "status_updated is later than before the PATCH"
       ],
       "negative_assertions": [
-        "the threat model is absent from the security_reviewer=is:null list before and after reassignment",
+        "the threat model is absent from the security_reviewer=is:null list after reassignment",
         "the requester is still the owner (reassignment does not transfer ownership)",
         "prioritization is not asserted: there is no priority field (GitHub issue #1300); only reviewer reassignment is testable",
         "no response in the scenario has status 500 (zero-500 policy); 503 appears only where the scenario asserts it",
@@ -6613,7 +6620,7 @@
       "id": "C4",
       "requirement_id": null,
       "doc_claim": "docs/superpowers/specs/2026-03-14-create-threat-model-from-survey-design.md (Step 5, line 147): `if ReviewedBy is set on the response, set as TM SecurityReviewer`, then apply the security reviewer rule.",
-      "code_evidence": "api/survey_handlers.go:1437 builds the threat model with `SecurityReviewer: nil`. Resolved per #1301: promotion now defaults the security reviewer to the promoting triager (the caller), not ReviewedBy.",
+      "code_evidence": "Resolved per #1301: createThreatModelFromResponse now sets SecurityReviewer to the promoting triager (the authenticated caller) and applies the security reviewer rule; the response's ReviewedBy is not used. The confirmed J4 narrative says the promoter is the default reviewer.",
       "authority": "unrated (design spec not in the requirements corpus)",
       "verdict": "resolved per #1301, Reading B",
       "reading_doc_stale": "Assignment was deliberately moved to second triage (J5) and the design document predates that.",

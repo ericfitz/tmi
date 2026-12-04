@@ -4,7 +4,7 @@ Generated 2026-12-04 for ericfitz/tmi, branch feature/user-journeys, from the co
 
 Scope: 59 scenarios, 55 across 17 journeys and 4 cross-cutting (R34, R40). R41 is mapped to J9. R42 was dropped at the gate. Machine-readable form: 2026-12-04-integration-scenarios.json in the same directory.
 
-Gate decisions carried in unchanged: cross-cutting requirements R34 and R40 approved; J5 prioritization is unsupported (no priority field, GitHub issue #1300) and only reviewer assignment is planned.
+Gate decisions carried in unchanged: cross-cutting requirements R34 and R40 approved; J5 prioritization is unsupported (no priority field, GitHub issue #1300) and only reviewer reassignment is planned (the promoter is the default reviewer).
 
 ## 1. Boundary selection
 
@@ -590,7 +590,7 @@ Depends on: J3. Tier-qualifying failures: reviewer-group tenancy (S2) and at-mos
   - security_reviewer on the new threat model: assert the promoting triager (the caller) is the security_reviewer and holds the owner role in authorization (conflict C4, resolved per #1301); do not use the response's ReviewedBy
 - Negative assertions:
   - exactly one threat model exists for the response (invariant: A threat model is created at most once per survey response)
-  - the reviewer is not the owner of the threat model
+  - the `owner` field stays the requester; the promoter's owner role comes from the authorization (ACL) entry, not the owner field
   - plus the two policy assertions (no 500; documented status only)
 - New helpers: framework.AddGroupMemberViaAPI(adminClient, groupID, userID) with t.Cleanup removal
 - Open assumptions: T1, T3, T6, T7, T8, S5, S7, N1, N4, S3, S4
@@ -668,6 +668,7 @@ Depends on: J4. Prioritization is unsupported (no priority field; GitHub issue #
   - [inject] an interactive administrator
   - [compose] an authenticated interactive user with a unique identity
   - [compose] a user who is a member of Security Reviewers
+  - [compose] a second user who is a member of Security Reviewers (the new reviewer), added the same way
   - [compose] an active survey
   - [compose] a draft survey response owned by the requester
   - [compose] a submitted survey response
@@ -677,14 +678,14 @@ Depends on: J4. Prioritization is unsupported (no priority field; GitHub issue #
   - as the promoting reviewer, GET /threat_models/{id} (security_reviewer is the promoter)
   - PATCH /threat_models/{id} setting /security_reviewer to a second Security Reviewers member and /status, with If-Match set to the current version
   - GET /threat_models/{id}
-  - GET /threat_models?security_reviewer=is:null (the model is not in the unassigned list at any point)
+  - GET /threat_models?security_reviewer=is:null after the PATCH
 - Assertions:
   - before the PATCH the security reviewer is the promoting triager, who holds the owner role
   - PATCH answers 200 and the ETag version advances
   - security_reviewer is the newly assigned user and the authorization list contains that user with the owner role
   - status_updated is later than before the PATCH
 - Negative assertions:
-  - the threat model is absent from the security_reviewer=is:null list before and after reassignment
+  - the threat model is absent from the security_reviewer=is:null list after reassignment
   - the requester is still the owner (reassignment does not transfer ownership)
   - prioritization is not asserted: there is no priority field (GitHub issue #1300); only reviewer reassignment is testable
   - plus the two policy assertions (no 500; documented status only)

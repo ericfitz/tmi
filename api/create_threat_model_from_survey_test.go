@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -370,85 +371,130 @@ func TestProcessMappedAnswers_EmptyValuesFiltered(t *testing.T) {
 func TestCreateThreatModelFromSurveyResponse_DefaultsSecurityReviewerToPromoter(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	origTMStore := ThreatModelStore
-	origAnswerStore := GlobalSurveyAnswerStore
-	origSurveyStore := GlobalSurveyStore
-	origAssetStore := GlobalAssetRepository
-	origDocStore := GlobalDocumentRepository
-	origRepoStore := GlobalRepositoryRepository
-	origResponseStore := GlobalSurveyResponseStore
-	defer func() {
-		ThreatModelStore = origTMStore
-		GlobalSurveyAnswerStore = origAnswerStore
-		GlobalSurveyStore = origSurveyStore
-		GlobalAssetRepository = origAssetStore
-		GlobalDocumentRepository = origDocStore
-		GlobalRepositoryRepository = origRepoStore
-		GlobalSurveyResponseStore = origResponseStore
-	}()
-
-	tmStore := &MockThreatModelStore{data: make(map[string]ThreatModel)}
-	ThreatModelStore = tmStore
-	GlobalSurveyAnswerStore = &mockSurveyAnswerStore{}
-	GlobalSurveyStore = nil
-	GlobalAssetRepository = nil
-	GlobalDocumentRepository = nil
-	GlobalRepositoryRepository = nil
-
-	responseID := uuid.New()
-	readyStatus := ResponseStatusReadyForReview
-	requester := &User{
-		PrincipalType: UserPrincipalTypeUser,
-		Provider:      "tmi",
-		ProviderId:    "alice-provider-id",
-		Email:         "alice@example.com",
-	}
-	// ReviewedBy is deliberately a third user: it must not become the reviewer.
-	otherReviewer := &User{
-		PrincipalType: UserPrincipalTypeUser,
-		Provider:      "tmi",
-		ProviderId:    "bob-provider-id",
-		Email:         "bob@example.com",
-	}
-	GlobalSurveyResponseStore = &mockSurveyResponseStore{
-		responses: map[uuid.UUID]*SurveyResponse{
-			responseID: {
-				Id:             &responseID,
-				Status:         &readyStatus,
-				Owner:          requester,
-				ReviewedBy:     otherReviewer,
-				IsConfidential: new(bool),
-			},
-		},
-		accessMap: map[string]AuthorizationRole{responseID.String() + ":user-123": AuthorizationRoleOwner},
+	tests := []struct {
+		name string
+		// confidential makes the response confidential; the caller then joins
+		// Confidential Project Reviewers instead of Security Reviewers.
+		confidential bool
+		// requesterIsTriager makes the response owner the same user as the caller.
+		requesterIsTriager bool
+		// serviceAccount sets the display name a client-credentials token carries;
+		// the identity is still the credential owner's.
+		serviceAccount bool
+	}{
+		{name: "interactive triager"},
+		{name: "service account acts as credential owner", serviceAccount: true},
+		{name: "triager is the requester", requesterIsTriager: true},
+		{name: "confidential response", confidential: true},
 	}
 
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest("POST", "/triage/survey_responses/"+responseID.String()+"/create_threat_model", nil)
-	triager := asTriageUser(t, c, GroupSecurityReviewers)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			origTMStore := ThreatModelStore
+			origAnswerStore := GlobalSurveyAnswerStore
+			origSurveyStore := GlobalSurveyStore
+			origAssetStore := GlobalAssetRepository
+			origDocStore := GlobalDocumentRepository
+			origRepoStore := GlobalRepositoryRepository
+			origResponseStore := GlobalSurveyResponseStore
+			defer func() {
+				ThreatModelStore = origTMStore
+				GlobalSurveyAnswerStore = origAnswerStore
+				GlobalSurveyStore = origSurveyStore
+				GlobalAssetRepository = origAssetStore
+				GlobalDocumentRepository = origDocStore
+				GlobalRepositoryRepository = origRepoStore
+				GlobalSurveyResponseStore = origResponseStore
+			}()
 
-	(&Server{}).CreateThreatModelFromSurveyResponse(c, responseID)
-	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+			tmStore := &MockThreatModelStore{data: make(map[string]ThreatModel)}
+			ThreatModelStore = tmStore
+			GlobalSurveyAnswerStore = &mockSurveyAnswerStore{}
+			GlobalSurveyStore = nil
+			GlobalAssetRepository = nil
+			GlobalDocumentRepository = nil
+			GlobalRepositoryRepository = nil
 
-	require.Len(t, tmStore.data, 1)
-	var createdTM ThreatModel
-	for _, tm := range tmStore.data {
-		createdTM = tm
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			responseID := uuid.New()
+			c.Request = httptest.NewRequest("POST", "/triage/survey_responses/"+responseID.String()+"/create_threat_model", nil)
+
+			group := GroupSecurityReviewers
+			if tc.confidential {
+				group = GroupConfidentialProjectReviewers
+			}
+			triager := asTriageUser(t, c, group)
+			if tc.serviceAccount {
+				c.Set("userDisplayName", "[Service Account] promotion-bot")
+			}
+
+			requester := &User{
+				PrincipalType: UserPrincipalTypeUser,
+				Provider:      "tmi",
+				ProviderId:    "alice-provider-id",
+				Email:         "alice@example.com",
+			}
+			if tc.requesterIsTriager {
+				requester = &User{
+					PrincipalType: UserPrincipalTypeUser,
+					Provider:      triager.IdP,
+					ProviderId:    triager.ProviderID,
+					Email:         openapi_types.Email(triager.Email),
+				}
+			}
+			// ReviewedBy is deliberately a third user: it must not become the reviewer.
+			otherReviewer := &User{
+				PrincipalType: UserPrincipalTypeUser,
+				Provider:      "tmi",
+				ProviderId:    "bob-provider-id",
+				Email:         "bob@example.com",
+			}
+			readyStatus := ResponseStatusReadyForReview
+			isConfidential := tc.confidential
+			GlobalSurveyResponseStore = &mockSurveyResponseStore{
+				responses: map[uuid.UUID]*SurveyResponse{
+					responseID: {
+						Id:             &responseID,
+						Status:         &readyStatus,
+						Owner:          requester,
+						ReviewedBy:     otherReviewer,
+						IsConfidential: &isConfidential,
+					},
+				},
+				accessMap: map[string]AuthorizationRole{responseID.String() + ":user-123": AuthorizationRoleOwner},
+			}
+
+			(&Server{}).CreateThreatModelFromSurveyResponse(c, responseID)
+			require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+
+			require.Len(t, tmStore.data, 1)
+			var createdTM ThreatModel
+			for _, tm := range tmStore.data {
+				createdTM = tm
+			}
+
+			require.NotNil(t, createdTM.SecurityReviewer, "security_reviewer should default to the promoting triager")
+			assert.Equal(t, triager.IdP, createdTM.SecurityReviewer.Provider)
+			assert.Equal(t, triager.ProviderID, createdTM.SecurityReviewer.ProviderId)
+			assert.Equal(t, triager.Email, string(createdTM.SecurityReviewer.Email))
+			assert.Equal(t, tc.confidential, createdTM.IsConfidential != nil && *createdTM.IsConfidential)
+
+			require.NotNil(t, createdTM.Authorization)
+			roles := map[string]AuthorizationRole{}
+			entries := map[string]int{}
+			for _, a := range *createdTM.Authorization {
+				roles[a.ProviderId] = a.Role
+				entries[a.ProviderId]++
+			}
+			assert.Equal(t, RoleOwner, roles[triager.ProviderID], "promoting triager must hold owner role")
+			assert.Equal(t, RoleOwner, roles[requester.ProviderId], "requester must remain owner")
+			assert.Equal(t, 1, entries[triager.ProviderID], "triager must have exactly one authorization entry")
+			assert.NotContains(t, roles, otherReviewer.ProviderId, "ReviewedBy must not be granted access")
+			assert.Equal(t, requester.ProviderId, createdTM.Owner.ProviderId)
+			if tc.requesterIsTriager {
+				assert.Len(t, *createdTM.Authorization, 1, "triager == requester must not duplicate the owner entry")
+			}
+		})
 	}
-
-	require.NotNil(t, createdTM.SecurityReviewer, "security_reviewer should default to the promoting triager")
-	assert.Equal(t, triager.IdP, createdTM.SecurityReviewer.Provider)
-	assert.Equal(t, triager.ProviderID, createdTM.SecurityReviewer.ProviderId)
-	assert.Equal(t, triager.Email, string(createdTM.SecurityReviewer.Email))
-
-	require.NotNil(t, createdTM.Authorization)
-	roles := map[string]AuthorizationRole{}
-	for _, a := range *createdTM.Authorization {
-		roles[a.ProviderId] = a.Role
-	}
-	assert.Equal(t, RoleOwner, roles[triager.ProviderID], "promoting triager must hold owner role")
-	assert.Equal(t, RoleOwner, roles[requester.ProviderId], "requester must remain owner")
-	assert.NotContains(t, roles, otherReviewer.ProviderId, "ReviewedBy must not be granted access")
-	assert.Equal(t, requester.ProviderId, createdTM.Owner.ProviderId)
 }
