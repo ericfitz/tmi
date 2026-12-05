@@ -682,6 +682,8 @@ func (s *Server) CreateIntakeSurveyResponse(c *gin.Context) {
 		SurveyId:            req.SurveyId,
 		IsConfidential:      req.IsConfidential,
 		LinkedThreatModelId: req.LinkedThreatModelId,
+		ProjectId:           req.ProjectId,
+		UiState:             req.UiState,
 	}
 
 	// Copy answers if provided
@@ -702,7 +704,7 @@ func (s *Server) CreateIntakeSurveyResponse(c *gin.Context) {
 			logger.Warn("Foreign key constraint violation creating survey response: %v", err)
 			c.JSON(http.StatusBadRequest, Error{
 				Error:            ErrorError(errcode.InvalidInput),
-				ErrorDescription: "Referenced resource not found (e.g. linked_threat_model_id does not exist)",
+				ErrorDescription: "Referenced resource not found (linked_threat_model_id or project_id does not exist)",
 			})
 			return
 		}
@@ -770,10 +772,13 @@ func (s *Server) UpdateIntakeSurveyResponse(c *gin.Context, surveyResponseId Sur
 		return
 	}
 
-	// Build updated response (preserving immutable fields)
+	// Build updated response (preserving immutable fields). PUT replaces every
+	// writable field the store updates; one left out here is cleared (#1307).
 	response := &SurveyResponse{
 		Id:                  &surveyResponseId,
 		LinkedThreatModelId: req.LinkedThreatModelId,
+		ProjectId:           req.ProjectId,
+		UiState:             req.UiState,
 	}
 
 	// Copy answers if provided
@@ -805,7 +810,7 @@ func (s *Server) UpdateIntakeSurveyResponse(c *gin.Context, surveyResponseId Sur
 			logger.Warn("Foreign key constraint violation updating survey response: %v", updateErr)
 			c.JSON(http.StatusBadRequest, Error{
 				Error:            ErrorError(errcode.InvalidInput),
-				ErrorDescription: "Referenced resource not found (e.g. linked_threat_model_id does not exist)",
+				ErrorDescription: "Referenced resource not found (linked_threat_model_id or project_id does not exist)",
 			})
 			return
 		}
