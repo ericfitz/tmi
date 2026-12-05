@@ -5449,6 +5449,8 @@ workflows:
             cell: 22222222-2222-4222-8222-222222222222
     successCriteria:
     - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
   - stepId: read-replaced-diagram
     description: Get a specific diagram (after replace)
     operationId: getThreatModelDiagram
@@ -5465,8 +5467,6 @@ workflows:
     successCriteria:
     - condition: $statusCode == 200
     - condition: $response.body#/name == 'Payment data flow'
-    outputs:
-      etag: $response.header.ETag
   - stepId: patch-diagram
     description: Partially update a diagram
     operationId: patchThreatModelDiagram
@@ -5482,7 +5482,7 @@ workflows:
       value: $steps.create-diagram.outputs.diagram_id
     - name: If-Match
       in: header
-      value: $steps.read-replaced-diagram.outputs.etag
+      value: $steps.replace-diagram.outputs.etag
     requestBody:
       contentType: application/json-patch+json
       payload:
@@ -6230,6 +6230,51 @@ workflows:
         type: DFD-1.0.0
     successCriteria:
     - condition: $statusCode == 400
+  - stepId: replace-diagram-without-if-match
+    description: Replace a diagram without the precondition header (428).
+    operationId: updateThreatModelDiagram
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.diagram_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Conditional write
+        type: DFD-1.0.0
+        cells: []
+    successCriteria:
+    - condition: $statusCode == 428
+  - stepId: replace-diagram-stale-if-match
+    description: Replace a diagram with a stale If-Match version (409).
+    operationId: updateThreatModelDiagram
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: diagram_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.diagram_id
+    - name: If-Match
+      in: header
+      value: '0'
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Conditional write
+        type: DFD-1.0.0
+        cells: []
+    successCriteria:
+    - condition: $statusCode == 409
 - workflowId: J12-service-token-failure-paths
   summary: Provision automation credentials and obtain a token (failure paths)
   description: Negative paths for journey J12 (Provision automation credentials and obtain a token), from requirements
