@@ -17,13 +17,12 @@ import (
 func TestEmptySubjectError_BodyShape(t *testing.T) {
 	body, _ := emptySubjectError("github", "alice@example.com")
 
-	errCode, ok := body["error"].(string)
-	if !ok || errCode != "provider_response_invalid" {
-		t.Errorf("error code = %v, want \"provider_response_invalid\"", body["error"])
+	if body.Error != errcode.ProviderResponseInvalid {
+		t.Errorf("error code = %v, want \"provider_response_invalid\"", body.Error)
 	}
-	desc, ok := body["error_description"].(string)
-	if !ok || !strings.Contains(desc, "incomplete profile data") {
-		t.Errorf("error_description = %v, want to mention incomplete profile data", body["error_description"])
+	desc := body.ErrorDescription
+	if !strings.Contains(desc, "incomplete profile data") {
+		t.Errorf("error_description = %v, want to mention incomplete profile data", body.ErrorDescription)
 	}
 	// The user-facing body must NOT leak internal terms — operators get the
 	// detail in logs, end users get a generic message via the API.
@@ -78,10 +77,10 @@ func TestEmptySubjectError_LogMessage_TracksDefaultMappingChanges(t *testing.T) 
 // leaking and the test fails loud.
 const leakySentinel = "dial tcp 10.0.0.1:443: connection refused while contacting graph.internal.example: panic: runtime error: invalid memory address [github.com/some-lib/internals.func1+0xab]"
 
-func bodiesUnderTest(t *testing.T) []gin.H {
+func bodiesUnderTest(t *testing.T) []errcode.Body {
 	t.Helper()
 	leaky := errors.New(leakySentinel)
-	bodies := []gin.H{}
+	bodies := []errcode.Body{}
 
 	body, _ := codeExchangeError("github", "abcdefghij", leaky)
 	bodies = append(bodies, body)
@@ -114,16 +113,9 @@ func TestErrorHelpers_BodiesDoNotLeakInternals(t *testing.T) {
 		"runtime error",          // Go runtime detail
 	}
 	for _, body := range bodiesUnderTest(t) {
-		// Concatenate every string field for substring checks; a body is a
-		// flat gin.H, so this works without recursion.
-		var combined strings.Builder
-		for _, v := range body {
-			if s, ok := v.(string); ok {
-				combined.WriteString(s)
-				combined.WriteString("\n")
-			}
-		}
-		got := combined.String()
+		// Concatenate every string field for substring checks; these bodies
+		// carry no details, so the top-level strings cover the whole body.
+		got := string(body.Error) + "\n" + body.ErrorDescription + "\n" + body.ErrorURI + "\n"
 		for _, term := range leakyTerms {
 			if strings.Contains(got, term) {
 				t.Errorf("response body leaks %q: %s", term, got)
@@ -151,17 +143,16 @@ func TestErrorHelpers_BodiesUseOAuthErrorCodes(t *testing.T) {
 		"email_not_verified":        true,
 	}
 	for _, body := range bodiesUnderTest(t) {
-		code, ok := body["error"].(string)
-		if !ok || code == "" {
-			t.Errorf("body missing string `error` field: %v", body)
+		code := string(body.Error)
+		if code == "" {
+			t.Errorf("body missing `error` field: %v", body)
 			continue
 		}
 		if !allowedCodes[code] {
 			t.Errorf("body uses unexpected error code %q (extend allowedCodes if intentional)", code)
 		}
-		desc, ok := body["error_description"].(string)
-		if !ok || desc == "" {
-			t.Errorf("body missing string `error_description` field: %v", body)
+		if body.ErrorDescription == "" {
+			t.Errorf("body missing `error_description` field: %v", body)
 		}
 	}
 }
@@ -192,7 +183,7 @@ func TestErrorHelpers_LogMessagesContainErrDetail(t *testing.T) {
 	}
 }
 
-func mustMsg(_ gin.H, msg string) string { return msg }
+func mustMsg(_ errcode.Body, msg string) string { return msg }
 
 // #721 — a transient DB failure during user find-or-create must map to 503 +
 // Retry-After (client should retry), not an opaque 500. Non-transient stays 500;

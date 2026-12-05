@@ -135,6 +135,16 @@ func typeName(e ast.Expr) string {
 	return ""
 }
 
+// isGinH reports whether e is the gin.H map type.
+func isGinH(e ast.Expr) bool {
+	se, ok := e.(*ast.SelectorExpr)
+	if !ok || se.Sel.Name != "H" {
+		return false
+	}
+	id, ok := se.X.(*ast.Ident)
+	return ok && id.Name == "gin"
+}
+
 func isStringMapType(e ast.Expr) bool {
 	if se, ok := e.(*ast.SelectorExpr); ok {
 		return se.Sel.Name == "H"
@@ -168,6 +178,12 @@ func checkFile(fset *token.FileSet, file *ast.File) []finding {
 				case errorTypes[typeName(x.Type)]:
 					if k, ok := kv.Key.(*ast.Ident); ok && (k.Name == "Error" || k.Name == "Code") {
 						add(kv.Value, typeName(x.Type)+"."+k.Name)
+					}
+				case isGinH(x.Type):
+					// Every gin.H error body is a finding: error bodies are written
+					// through errcode.Body so the shape is checked at compile time.
+					if k, ok := kv.Key.(*ast.BasicLit); ok && k.Kind == token.STRING && k.Value == `"error"` {
+						out = append(out, finding{pos: fset.Position(k.Pos()), lit: "gin.H", kind: "gin.H error body"})
 					}
 				case isStringMapType(x.Type):
 					if k, ok := kv.Key.(*ast.BasicLit); ok && k.Kind == token.STRING && k.Value == `"error"` {
@@ -241,6 +257,10 @@ func main() {
 		os.Exit(2)
 	}
 	for _, f := range findings {
+		if f.kind == "gin.H error body" {
+			fmt.Printf("%s:%d: ad-hoc gin.H error body; write it with errcode.Body (see internal/errcode)\n", f.pos.Filename, f.pos.Line)
+			continue
+		}
 		fmt.Printf("%s:%d: string literal error code %s; use an internal/errcode constant\n", f.pos.Filename, f.pos.Line, f.lit)
 	}
 	if len(findings) > 0 {

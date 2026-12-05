@@ -330,7 +330,10 @@ func TestContentOAuthHandlers_Authorize_ProviderNotRegistered(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "content_token_provider_not_configured", resp["error"])
 	assert.Equal(t, "content_token_provider_not_configured", detailsCode(resp))
-	assert.Equal(t, "unknown", resp["provider_id"])
+	assert.NotContains(t, resp, "provider_id", "the spec's Error schema has no top-level provider_id (#1302)")
+	details, _ := resp["details"].(map[string]any)
+	ctxMap, _ := details["context"].(map[string]any)
+	assert.Equal(t, "unknown", ctxMap["provider_id"])
 }
 
 func TestContentOAuthHandlers_Authorize_ClientCallbackRejected(t *testing.T) {

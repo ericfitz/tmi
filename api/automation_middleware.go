@@ -62,10 +62,7 @@ func AutomationMiddleware() gin.HandlerFunc {
 
 		if !isTMIAutomation && !isEmbeddingAutomation {
 			logger.Warn("AutomationMiddleware: access denied for email=%s, provider=%s, groups=%v", mc.Email, mc.Provider, mc.GroupNames)
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"code":    "forbidden",
-				"message": "automation group membership required",
-			})
+			RespondWithError(c, http.StatusForbidden, errcode.Forbidden, "automation group membership required")
 			return
 		}
 
@@ -113,10 +110,7 @@ func EmbeddingAutomationMiddleware() gin.HandlerFunc {
 
 		if !isEmbeddingAutomation {
 			logger.Warn("EmbeddingAutomationMiddleware: access denied for email=%s, provider=%s, groups=%v", mc.Email, mc.Provider, mc.GroupNames)
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-				"code":    "forbidden",
-				"message": "automation group membership required",
-			})
+			RespondWithError(c, http.StatusForbidden, errcode.Forbidden, "automation group membership required")
 			return
 		}
 

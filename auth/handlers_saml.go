@@ -18,9 +18,9 @@ import (
 // `error_description`. The SAML protocol handlers historically emitted a bare
 // `{"error": "<message>"}` body that violated the documented contract (#493).
 func samlErrorJSON(c *gin.Context, status int, code errcode.Code, description string) {
-	c.JSON(status, gin.H{
-		"error":             string(code),
-		"error_description": description,
+	c.JSON(status, errcode.Body{
+		Error:            code,
+		ErrorDescription: description,
 	})
 }
 
@@ -155,9 +155,9 @@ func (h *Handlers) redirectWithError(c *gin.Context, ctx context.Context, relayS
 		redirectURL, err := url.Parse(callbackURL)
 		if err != nil {
 			logger.Error("Invalid callback URL during error redirect: %v", err)
-			c.JSON(statusCode, gin.H{
-				"error":             string(errorCode),
-				"error_description": errorMsg,
+			c.JSON(statusCode, errcode.Body{
+				Error:            errorCode,
+				ErrorDescription: errorMsg,
 			})
 			c.Abort()
 			return
@@ -173,9 +173,9 @@ func (h *Handlers) redirectWithError(c *gin.Context, ctx context.Context, relayS
 	}
 
 	// No callback URL, return JSON error
-	c.JSON(statusCode, gin.H{
-		"error":             string(errorCode),
-		"error_description": errorMsg,
+	c.JSON(statusCode, errcode.Body{
+		Error:            errorCode,
+		ErrorDescription: errorMsg,
 	})
 	c.Abort()
 }
@@ -205,9 +205,9 @@ func (h *Handlers) redirectWithErrorOAuth(c *gin.Context, callbackURL string, st
 
 	if callbackURL == "" {
 		// No callback URL, return JSON error
-		c.JSON(statusCode, gin.H{
-			"error":             string(errcode.ServerError),
-			"error_description": errorMsg,
+		c.JSON(statusCode, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: errorMsg,
 		})
 		c.Abort()
 		return
@@ -217,9 +217,9 @@ func (h *Handlers) redirectWithErrorOAuth(c *gin.Context, callbackURL string, st
 	redirectURL, err := url.Parse(callbackURL)
 	if err != nil {
 		logger.Error("Invalid callback URL during error redirect: %v", err)
-		c.JSON(statusCode, gin.H{
-			"error":             string(errcode.ServerError),
-			"error_description": errorMsg,
+		c.JSON(statusCode, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: errorMsg,
 		})
 		c.Abort()
 		return
