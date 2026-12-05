@@ -1703,6 +1703,677 @@ workflows:
       value: $steps.create-group.outputs.group_id
     successCriteria:
     - condition: $statusCode == 204
+- workflowId: J10-admin-curates-group-and-member-views
+  summary: "Part of journey J10: curate a group and verify what members see"
+  description: 'An administrator creates a TMI-managed group, adds an ordinary user, updates its display name and description, and confirms the group in the admin list and detail views. The member then lists their own groups and the members of the new group through the user-scoped /me routes. The administrator removes the member and deletes the group, and a final read confirms 404. All /admin routes require an interactive administrator token.'
+  dependsOn:
+  - J10-admin-users-groups-quotas
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account)
+      requester_token:
+        type: string
+        description: Bearer access token for the ordinary user who becomes a group member
+      requester_user_id:
+        type: string
+        description: Internal UUID of the ordinary user who becomes a group member
+      managed_group_name:
+        type: string
+        description: Machine name of the group to create
+  steps:
+  - stepId: create-group
+    description: Create a TMI built-in group
+    operationId: createAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        group_name: $inputs.managed_group_name
+        name: Curated reviewers
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      group_id: $response.body#/internal_uuid
+  - stepId: add-member
+    description: Add the ordinary user to the group
+    operationId: addGroupMember
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    requestBody:
+      contentType: application/json
+      payload:
+        subject_type: user
+        user_internal_uuid: $inputs.requester_user_id
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: update-group
+    description: Update the group name and description
+    operationId: updateAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Curated reviewers (renamed)
+        description: Reviewers curated by the J10 journey
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-group
+    description: Get the group details
+    operationId: getAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      group_name: $response.body#/group_name
+  - stepId: list-groups
+    description: List groups, filtered to the new group
+    operationId: listAdminGroups
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_name
+      in: query
+      value: $steps.read-group.outputs.group_name
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: member-lists-own-groups
+    description: Member lists their own groups
+    operationId: listMyGroups
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: member-lists-group-members
+    description: Member lists the members of the group
+    operationId: listMyGroupMembers
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: remove-member
+    description: Remove the member from the group
+    operationId: removeGroupMember
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    - name: member_uuid
+      in: path
+      value: $inputs.requester_user_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-group
+    description: Delete the group
+    operationId: deleteAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-group-gone
+    description: Confirm the group is gone
+    operationId: getAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $steps.create-group.outputs.group_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    group_id: $steps.create-group.outputs.group_id
+- workflowId: J10-admin-tunes-and-resets-user-quotas
+  summary: "Part of journey J10: set, review, and reset per-user quotas"
+  description: 'An administrator raises one user''s webhook and addon invocation quotas, reads each back, and finds the user in the API, webhook, and addon quota lists. The administrator then deletes the three custom quotas so the user reverts to server defaults, and confirms that the per-user reads return 404 because no custom quota remains. All /admin routes require an interactive administrator token.'
+  dependsOn:
+  - J10-admin-users-groups-quotas
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account)
+      requester_user_id:
+        type: string
+        description: Internal UUID of the user whose quotas are tuned
+  steps:
+  - stepId: set-api-quota
+    description: Set a custom API quota
+    operationId: updateUserAPIQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.requester_user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        max_requests_per_minute: 90
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 201
+  - stepId: set-webhook-quota
+    description: Set a custom webhook quota
+    operationId: updateWebhookQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.requester_user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        max_subscriptions: 7
+        max_events_per_minute: 120
+        max_subscription_requests_per_minute: 50
+        max_subscription_requests_per_day: 2000
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 201
+    outputs:
+      quota_user_id: $response.body#/owner_id
+  - stepId: set-addon-quota
+    description: Set a custom addon invocation quota
+    operationId: updateAddonInvocationQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.requester_user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        max_active_invocations: 4
+        max_invocations_per_hour: 200
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 201
+  - stepId: read-webhook-quota
+    description: Read back the webhook quota
+    operationId: getWebhookQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.set-webhook-quota.outputs.quota_user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-addon-quota
+    description: Read back the addon invocation quota
+    operationId: getAddonInvocationQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.set-webhook-quota.outputs.quota_user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-api-quotas
+    description: List per-user API quotas
+    operationId: listUserAPIQuotas
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-webhook-quotas
+    description: List webhook quotas
+    operationId: listWebhookQuotas
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-addon-quotas
+    description: List addon invocation quotas
+    operationId: listAddonInvocationQuotas
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: reset-api-quota
+    description: Delete the custom API quota (revert to default)
+    operationId: deleteUserAPIQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.requester_user_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: reset-webhook-quota
+    description: Delete the custom webhook quota (revert to default)
+    operationId: deleteWebhookQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.set-webhook-quota.outputs.quota_user_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: reset-addon-quota
+    description: Delete the custom addon invocation quota (revert to default)
+    operationId: deleteAddonInvocationQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.set-webhook-quota.outputs.quota_user_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-webhook-quota-reset
+    description: Confirm no custom webhook quota remains
+    operationId: getWebhookQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.set-webhook-quota.outputs.quota_user_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: confirm-addon-quota-reset
+    description: Confirm no custom addon quota remains
+    operationId: getAddonInvocationQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.set-webhook-quota.outputs.quota_user_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    quota_user_id: $steps.set-webhook-quota.outputs.quota_user_id
+- workflowId: J10-admin-reviews-credentials-and-transfers-then-deletes-user
+  summary: "Part of journey J10: offboard a user as an administrator"
+  description: 'An administrator reads a departing user''s record, reviews the user''s content tokens, clears the content token for one provider, and removes the user''s linked identity. The administrator then transfers ownership of the user''s threat models and survey responses to a successor and deletes the user, and a final read confirms 404. The removed user must be a dedicated throwaway account that is never the administrator running the flow. All /admin routes require an interactive administrator token.'
+  dependsOn:
+  - J10-admin-users-groups-quotas
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account)
+      removed_user_id:
+        type: string
+        description: Internal UUID of a dedicated throwaway user to offboard (never the administrator)
+      successor_user_id:
+        type: string
+        description: Internal UUID of the user who receives the removed user''s content
+      content_provider_id:
+        type: string
+        description: Content provider id whose token is cleared (idempotent when none exists)
+      linked_identity_id:
+        type: string
+        description: Linked identity id of the removed user to remove
+  steps:
+  - stepId: read-user
+    description: Get the user to offboard
+    operationId: getAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.removed_user_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      user_id: $response.body#/internal_uuid
+  - stepId: list-content-tokens
+    description: List the user''s content tokens
+    operationId: adminListUserContentTokens
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.read-user.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-content-token
+    description: Delete the user''s content token for the provider
+    operationId: adminDeleteUserContentToken
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.read-user.outputs.user_id
+    - name: provider_id
+      in: path
+      value: $inputs.content_provider_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-linked-identity
+    description: Remove the user''s linked identity
+    operationId: adminDeleteUserIdentity
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.read-user.outputs.user_id
+    - name: identity_id
+      in: path
+      value: $inputs.linked_identity_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: transfer-content
+    description: Transfer the user''s content to the successor
+    operationId: transferAdminUserOwnership
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.read-user.outputs.user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        target_user_id: $inputs.successor_user_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      threat_models_transferred: $response.body#/threat_models_transferred
+  - stepId: delete-user
+    description: Delete the user
+    operationId: deleteAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.read-user.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-user-gone
+    description: Confirm the user is gone
+    operationId: getAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $steps.read-user.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    threat_models_transferred: $steps.transfer-content.outputs.threat_models_transferred
+- workflowId: J10-departing-user-hands-off-and-deletes-own-account
+  summary: "Part of journey J10: a user hands off content and deletes their own account"
+  description: 'A departing user transfers ownership of their threat models and survey responses to a successor, then deletes their own account through the two-step challenge: the first call returns a challenge string and the second call confirms it. An administrator then confirms the account no longer exists. The departing user must be a dedicated throwaway account, never the administrator. Deleting an account is irreversible.'
+  dependsOn:
+  - J10-admin-users-groups-quotas
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account)
+      departing_user_token:
+        type: string
+        description: Bearer access token for a dedicated throwaway user who leaves
+      departing_user_id:
+        type: string
+        description: Internal UUID of the dedicated throwaway user who leaves
+      successor_user_id:
+        type: string
+        description: Internal UUID of the user who receives the departing user''s content
+  steps:
+  - stepId: hand-off-content
+    description: Transfer own content to the successor
+    operationId: transferCurrentUserOwnership
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.departing_user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        target_user_id: $inputs.successor_user_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      threat_models_transferred: $response.body#/threat_models_transferred
+  - stepId: request-deletion-challenge
+    description: Request the account deletion challenge
+    operationId: deleteUserAccount
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.departing_user_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      challenge_text: $response.body#/challenge_text
+  - stepId: confirm-deletion
+    description: Confirm the account deletion with the challenge
+    operationId: deleteUserAccount
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.departing_user_token}
+    - name: challenge
+      in: query
+      value: $steps.request-deletion-challenge.outputs.challenge_text
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-account-gone
+    description: Administrator confirms the account is gone
+    operationId: getAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.departing_user_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    threat_models_transferred: $steps.hand-off-content.outputs.threat_models_transferred
+- workflowId: J10-admin-failure-paths
+  summary: "Part of journey J10: rejected administration requests"
+  description: 'An ordinary user is refused every administrator route, an unknown group, user, or quota returns 404, an administrator cannot delete their own account, and an invalid or missing deletion challenge is rejected. No state is changed.'
+  dependsOn:
+  - J10-admin-users-groups-quotas
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account)
+      requester_token:
+        type: string
+        description: Bearer access token for an ordinary user
+      admin_user_id:
+        type: string
+        description: Internal UUID of the administrator running the flow
+      unknown_id:
+        type: string
+        description: A UUID that matches no user, group, identity, or quota
+  steps:
+  - stepId: non-admin-lists-groups
+    description: Ordinary user cannot list admin groups
+    operationId: listAdminGroups
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    successCriteria:
+    - condition: $statusCode == 403
+  - stepId: non-admin-reads-webhook-quota
+    description: Ordinary user cannot read a webhook quota
+    operationId: getWebhookQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: user_id
+      in: path
+      value: $inputs.unknown_id
+    successCriteria:
+    - condition: $statusCode == 403
+  - stepId: unknown-group
+    description: Unknown group returns 404
+    operationId: getAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $inputs.unknown_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: unknown-group-update
+    description: Updating an unknown group returns 404
+    operationId: updateAdminGroup
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: group_id
+      in: path
+      value: $inputs.unknown_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Nobody
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: unknown-user
+    description: Unknown user returns 404
+    operationId: getAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.unknown_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: unknown-identity
+    description: Unknown linked identity returns 404
+    operationId: adminDeleteUserIdentity
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.admin_user_id
+    - name: identity_id
+      in: path
+      value: $inputs.unknown_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: unknown-addon-quota
+    description: No custom addon quota returns 404
+    operationId: getAddonInvocationQuota
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.unknown_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: self-delete-refused
+    description: Administrator cannot delete their own account
+    operationId: deleteAdminUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.admin_user_id
+    successCriteria:
+    - condition: $statusCode == 409
+  - stepId: bad-challenge
+    description: An invalid deletion challenge is rejected
+    operationId: deleteUserAccount
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: challenge
+      in: query
+      value: not-a-valid-challenge
+    successCriteria:
+    - condition: $statusCode == 400
 - workflowId: J11-admin-settings-audit-monitoring
   summary: Administer system settings, audit logs, and monitoring
   description: 'An administrator lists and changes operational settings (admin-set row wins; static and bootstrap
