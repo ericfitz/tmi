@@ -3080,9 +3080,7 @@ workflows:
     threat_model_id: $steps.create-threat-model.outputs.threat_model_id
 - workflowId: J6-reviewer-rolls-back-threat-model-edit
   summary: Security reviewer reviews, adds, and edits the threat model (roll back an edit from the audit trail)
-  description: 'The reviewer replaces a threat model, patches its description, then finds the replace entry in the audit trail (change_type=updated), inspects it, and rolls the model back to that version, undoing the later patch. Outcome: the model is back to its state after the replace, and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow.'
-  dependsOn:
-  - J6-reviewer-creates-model-and-restores-deleted
+  description: 'The reviewer creates a threat model, replaces its description, waits for the audit entry, and rolls the model back to that entry. REST audit entries are debounced server-side (about 10 seconds per object), so the audit-trail step retries until the entry appears. A version snapshot holds the state before its mutation, so rolling back to the update entry restores the original description, undoing the edit. Outcome: the model is back to its pre-edit state and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow.'
   inputs:
     type: object
     properties:
@@ -3091,6 +3089,23 @@ workflows:
         description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
           sign-in flow)
   steps:
+  - stepId: create-threat-model
+    description: Create a threat model
+    operationId: createThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Rollback demo model
+        description: Original description
+        threat_model_framework: STRIDE
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      threat_model_id: $response.body#/id
   - stepId: read-threat-model
     description: Retrieve a threat model
     operationId: getThreatModel
@@ -3100,7 +3115,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+      value: $steps.create-threat-model.outputs.threat_model_id
     successCriteria:
     - condition: $statusCode == 200
     outputs:
@@ -3114,55 +3129,20 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+      value: $steps.create-threat-model.outputs.threat_model_id
     - name: If-Match
       in: header
       value: $steps.read-threat-model.outputs.etag
     requestBody:
       contentType: application/json
       payload:
-        name: Payment service review (v2)
-        description: Version two description
+        name: Rollback demo model
+        description: Edited description to be rolled back
         threat_model_framework: STRIDE
     successCriteria:
     - condition: $statusCode == 200
-  - stepId: read-after-replace
-    description: Retrieve a threat model
-    operationId: getThreatModel
-    parameters:
-    - name: Authorization
-      in: header
-      value: Bearer {$inputs.reviewer_token}
-    - name: threat_model_id
-      in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
-    successCriteria:
-    - condition: $statusCode == 200
-    outputs:
-      etag: $response.header.ETag
-  - stepId: patch-description
-    description: Partially update a threat model
-    operationId: patchThreatModel
-    parameters:
-    - name: Authorization
-      in: header
-      value: Bearer {$inputs.reviewer_token}
-    - name: threat_model_id
-      in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
-    - name: If-Match
-      in: header
-      value: $steps.read-after-replace.outputs.etag
-    requestBody:
-      contentType: application/json-patch+json
-      payload:
-      - op: replace
-        path: /description
-        value: Description to be rolled back
-    successCriteria:
-    - condition: $statusCode == 200
-  - stepId: find-replace-entry
-    description: List audit trail for a threat model and all sub-objects
+  - stepId: find-update-entry
+    description: List audit trail for a threat model and all sub-objects (waits for the debounced entry)
     operationId: getThreatModelAuditTrail
     parameters:
     - name: Authorization
@@ -3170,7 +3150,7 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+      value: $steps.create-threat-model.outputs.threat_model_id
     - name: object_type
       in: query
       value: threat_model
@@ -3179,6 +3159,12 @@ workflows:
       value: updated
     successCriteria:
     - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+    onFailure:
+    - name: wait-for-audit-flush
+      type: retry
+      retryAfter: 11
+      retryLimit: 3
     outputs:
       entry_id: $response.body#/audit_entries/0/id
   - stepId: read-audit-entry
@@ -3190,13 +3176,13 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+      value: $steps.create-threat-model.outputs.threat_model_id
     - name: entry_id
       in: path
-      value: $steps.find-replace-entry.outputs.entry_id
+      value: $steps.find-update-entry.outputs.entry_id
     successCriteria:
     - condition: $statusCode == 200
-  - stepId: rollback-to-replace
+  - stepId: rollback-to-update
     description: Roll back to an audit entry version
     operationId: rollbackToVersion
     parameters:
@@ -3205,10 +3191,10 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+      value: $steps.create-threat-model.outputs.threat_model_id
     - name: entry_id
       in: path
-      value: $steps.find-replace-entry.outputs.entry_id
+      value: $steps.find-update-entry.outputs.entry_id
     successCriteria:
     - condition: $statusCode == 200
   - stepId: read-rolled-back
@@ -3220,10 +3206,10 @@ workflows:
       value: Bearer {$inputs.reviewer_token}
     - name: threat_model_id
       in: path
-      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+      value: $steps.create-threat-model.outputs.threat_model_id
     successCriteria:
     - condition: $statusCode == 200
-    - condition: $response.body#/description == 'Version two description'
+    - condition: $response.body#/description == 'Original description'
 - workflowId: J6-reviewer-manages-threat-model-metadata
   summary: Security reviewer reviews, adds, and edits the threat model (threat model metadata lifecycle)
   description: 'The reviewer tags the threat model with metadata: bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key, and confirm the deleted key is gone (404). Outcome: only the replaced keys remain. This workflow covers the J6 threat model metadata sub-flow.'
@@ -3584,7 +3570,7 @@ workflows:
     threat_id: $steps.create-threat.outputs.threat_id
 - workflowId: J6-reviewer-manages-threat-metadata-and-audit
   summary: Security reviewer reviews, adds, and edits the threat model (threat metadata lifecycle and audit trail)
-  description: 'The reviewer tags the restored threat with metadata: create one entry, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key and confirm it is gone (404), then reads the threat audit trail. Outcome: the threat carries the replaced metadata and its history, including the delete and restore, is visible. This workflow covers the J6 threat metadata and audit sub-flow.'
+  description: 'The reviewer tags the restored threat with metadata: create one entry, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key and confirm it is gone (404), then reads the threat audit trail. Outcome: the threat carries the replaced metadata and its history is visible (REST audit entries are debounced server-side, so the audit step retries until an entry exists). This workflow covers the J6 threat metadata and audit sub-flow.'
   dependsOn:
   - J6-reviewer-edits-and-restores-threats
   inputs:
@@ -3777,7 +3763,7 @@ workflows:
     successCriteria:
     - condition: $statusCode == 404
   - stepId: read-threat-audit-trail
-    description: List audit trail for a threat
+    description: List audit trail for a threat (waits for the debounced entries)
     operationId: getThreatAuditTrail
     parameters:
     - name: Authorization
@@ -3794,6 +3780,12 @@ workflows:
       value: 50
     successCriteria:
     - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+    onFailure:
+    - name: wait-for-audit-flush
+      type: retry
+      retryAfter: 11
+      retryLimit: 3
 - workflowId: J6-threat-model-failure-paths
   summary: Security reviewer reviews, adds, and edits the threat model (failure paths)
   description: Negative paths for journey J6 (Security reviewer reviews, adds, and edits the threat model), from
