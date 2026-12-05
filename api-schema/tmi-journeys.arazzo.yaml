@@ -3328,8 +3328,6 @@ workflows:
         value: temporary
     successCriteria:
     - condition: $statusCode == 200
-    outputs:
-      scratch_key: $response.body#/1/key
   - stepId: delete-metadata-key
     description: Delete threat model metadata by key
     operationId: deleteThreatModelMetadataByKey
@@ -3342,7 +3340,7 @@ workflows:
       value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
     - name: key
       in: path
-      value: $steps.bulk-replace-metadata.outputs.scratch_key
+      value: scratch-note
     successCriteria:
     - condition: $statusCode == 204
   - stepId: read-deleted-metadata-key
@@ -3357,7 +3355,7 @@ workflows:
       value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
     - name: key
       in: path
-      value: $steps.bulk-replace-metadata.outputs.scratch_key
+      value: scratch-note
     successCriteria:
     - condition: $statusCode == 404
 - workflowId: J6-reviewer-edits-and-restores-threats
@@ -3724,8 +3722,6 @@ workflows:
         value: temporary
     successCriteria:
     - condition: $statusCode == 200
-    outputs:
-      scratch_key: $response.body#/1/key
   - stepId: delete-threat-metadata-key
     description: Delete threat metadata by key
     operationId: deleteThreatMetadataByKey
@@ -3741,7 +3737,7 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
     - name: key
       in: path
-      value: $steps.bulk-replace-threat-metadata.outputs.scratch_key
+      value: scratch
     successCriteria:
     - condition: $statusCode == 204
   - stepId: read-deleted-threat-metadata-key
@@ -3759,7 +3755,7 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
     - name: key
       in: path
-      value: $steps.bulk-replace-threat-metadata.outputs.scratch_key
+      value: scratch
     successCriteria:
     - condition: $statusCode == 404
   - stepId: read-threat-audit-trail
@@ -3788,7 +3784,7 @@ workflows:
       retryLimit: 3
 - workflowId: J6-reviewer-edits-and-restores-assets
   summary: Security reviewer reviews, adds, and edits the threat model (asset lifecycle, bulk create, replace, bulk upsert, delete, restore)
-  description: 'The reviewer bulk creates two assets, lists them, replaces the first with a conditional PUT, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both assets exist and the restored asset keeps its content. This workflow covers the J6 asset sub-flow.'
+  description: 'The reviewer bulk creates two assets, lists them, replaces the first with a conditional PUT, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both assets exist and the restored asset keeps its content. This workflow covers the J6 asset sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   dependsOn:
   - J6-reviewer-adds-assets-documents-repositories-notes
   inputs:
@@ -4123,8 +4119,6 @@ workflows:
         value: temporary
     successCriteria:
     - condition: $statusCode == 200
-    outputs:
-      scratch_key: $response.body#/1/key
   - stepId: delete-asset-metadata-key
     description: Delete asset metadata by key
     operationId: deleteThreatModelAssetMetadata
@@ -4140,7 +4134,7 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-assets.outputs.asset_id
     - name: key
       in: path
-      value: $steps.bulk-replace-asset-metadata.outputs.scratch_key
+      value: scratch
     successCriteria:
     - condition: $statusCode == 204
   - stepId: read-deleted-asset-metadata-key
@@ -4158,7 +4152,7 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-assets.outputs.asset_id
     - name: key
       in: path
-      value: $steps.bulk-replace-asset-metadata.outputs.scratch_key
+      value: scratch
     successCriteria:
     - condition: $statusCode == 404
   - stepId: read-asset-audit-trail
@@ -4190,7 +4184,7 @@ workflows:
     asset_id: $workflows.J6-reviewer-edits-and-restores-assets.outputs.asset_id
 - workflowId: J6-reviewer-edits-and-restores-documents
   summary: Security reviewer reviews, adds, and edits the threat model (document lifecycle, bulk create, replace, patch, bulk upsert, delete, restore)
-  description: 'The reviewer bulk creates two documents, lists them, replaces the first with a conditional PUT, patches it, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both documents exist and the restored document keeps its content. This workflow covers the J6 document sub-flow.'
+  description: 'The reviewer bulk creates two documents, lists them, replaces the first with a conditional PUT, patches it, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both documents exist and the restored document keeps its content. This workflow covers the J6 document sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   dependsOn:
   - J6-reviewer-adds-assets-documents-repositories-notes
   inputs:
@@ -4547,8 +4541,6 @@ workflows:
         value: temporary
     successCriteria:
     - condition: $statusCode == 200
-    outputs:
-      scratch_key: $response.body#/1/key
   - stepId: delete-document-metadata-key
     description: Delete document metadata by key
     operationId: deleteDocumentMetadataByKey
@@ -4564,7 +4556,7 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-documents.outputs.document_id
     - name: key
       in: path
-      value: $steps.bulk-replace-document-metadata.outputs.scratch_key
+      value: scratch
     successCriteria:
     - condition: $statusCode == 204
   - stepId: read-deleted-document-metadata-key
@@ -4582,7 +4574,7 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-documents.outputs.document_id
     - name: key
       in: path
-      value: $steps.bulk-replace-document-metadata.outputs.scratch_key
+      value: scratch
     successCriteria:
     - condition: $statusCode == 404
   - stepId: read-document-audit-trail
