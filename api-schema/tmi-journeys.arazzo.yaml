@@ -8770,6 +8770,1165 @@ workflows:
     - condition: $statusCode == 404
   outputs:
     addon_id: $steps.register-addon.outputs.addon_id
+- workflowId: J15-team-edit-and-retire
+  summary: 'Maintain teams and projects: team lifecycle (create, list, replace, patch, delete)'
+  description: 'A user creates a team, finds it in the team list, reads it, replaces it with a conditional PUT, patches its description, then deletes it and confirms it is gone (404). Outcome: the team no longer exists. This workflow covers the J15 team lifecycle sub-flow. The first If-Match comes from the GET ETag header, which the server does not yet emit (issue #1317); later writes chain from the ETag the PUT and PATCH responses emit.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Application security guild
+        description: Owns reviews for the application security guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: list-teams
+    description: List teams
+    operationId: listTeams
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-team
+    description: Get the team
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: replace-team
+    description: Replace the team with a conditional PUT
+    operationId: updateTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: If-Match
+      in: header
+      value: $steps.read-team.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Application security guild
+        description: Owns application security reviews
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/description == 'Owns application security reviews'
+    outputs:
+      etag: $response.header.ETag
+  - stepId: patch-team
+    description: Patch the team description
+    operationId: patchTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: If-Match
+      in: header
+      value: $steps.replace-team.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /description
+          value: Owns application and cloud security reviews
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/description == 'Owns application and cloud security reviews'
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+- workflowId: J15-team-notes
+  summary: 'Maintain teams and projects: team note lifecycle (create, list, get, replace, patch, delete)'
+  description: 'A user creates a team and records a team note, lists and reads the notes, replaces the note with a PUT, patches its content, then deletes the note and confirms it is gone (404). Finally the team is deleted and confirmed gone. Outcome: neither the note nor the team remains. This workflow covers the J15 team notes sub-flow.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Platform review guild
+        description: Owns reviews for the platform review guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-team-note
+    description: Create a team note
+    operationId: createTeamNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Intake rules
+        content: Every launch needs a threat model.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      note_id: $response.body#/id
+  - stepId: list-team-notes
+    description: List team notes
+    operationId: listTeamNotes
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-team-note
+    description: Get the team note
+    operationId: getTeamNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: team_note_id
+      in: path
+      value: $steps.create-team-note.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Intake rules'
+  - stepId: replace-team-note
+    description: Replace the team note
+    operationId: updateTeamNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: team_note_id
+      in: path
+      value: $steps.create-team-note.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Intake rules
+        content: Every launch needs a threat model and a data flow diagram.
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: patch-team-note
+    description: Patch the team note content
+    operationId: patchTeamNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: team_note_id
+      in: path
+      value: $steps.create-team-note.outputs.note_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /content
+          value: Launches need a threat model, a data flow diagram and a named owner.
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/content == 'Launches need a threat model, a data flow diagram and a named owner.'
+  - stepId: delete-team-note
+    description: Delete the team note
+    operationId: deleteTeamNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: team_note_id
+      in: path
+      value: $steps.create-team-note.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-note-gone
+    description: Get the team note (deleted, expect not found)
+    operationId: getTeamNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: team_note_id
+      in: path
+      value: $steps.create-team-note.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+- workflowId: J15-team-metadata
+  summary: 'Maintain teams and projects: team metadata (create, bulk create, update, upsert, replace, delete)'
+  description: 'A user creates a team and tags it with metadata: create one key, bulk create two more, list, update a key by name, bulk upsert, bulk replace, then delete a key by its literal name and confirm a second delete returns 404. Finally the team is deleted and confirmed gone. Metadata lists are ordered by key, so every key is addressed by the literal name sent. This workflow covers the J15 team metadata sub-flow.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Governance guild
+        description: Owns reviews for the governance guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-metadata
+    description: Create team metadata
+    operationId: createTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: cost_center
+        value: CC-1042
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: bulk-create-metadata
+    description: Bulk create team metadata
+    operationId: bulkCreateTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: tier
+          value: gold
+        - key: region
+          value: us-east
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-metadata
+    description: List team metadata
+    operationId: getTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: update-metadata-key
+    description: Update team metadata by key
+    operationId: updateTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: key
+      in: path
+      value: tier
+    requestBody:
+      contentType: application/json
+      payload:
+        key: tier
+        value: platinum
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-metadata
+    description: Bulk upsert team metadata
+    operationId: bulkUpsertTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: tier
+          value: silver
+        - key: sla
+          value: 24h
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-metadata
+    description: Bulk replace team metadata
+    operationId: bulkReplaceTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: tier
+          value: gold
+        - key: scratch
+          value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-metadata-key
+    description: Delete team metadata by key
+    operationId: deleteTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-metadata-key-again
+    description: Delete the same team metadata key again (expect not found)
+    operationId: deleteTeamMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+- workflowId: J15-project-edit-and-retire
+  summary: 'Maintain teams and projects: project lifecycle (create, read, replace, delete)'
+  description: 'A user creates a team and a project under it, reads the project, replaces it with a conditional PUT, then deletes the project and confirms it is gone (404), and removes the team. Outcome: neither project nor team remains. This workflow covers the J15 project lifecycle sub-flow. The first If-Match comes from the GET ETag header, which the server does not yet emit (issue #1317); the PUT response ETag is checked by reading the project again.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Customer apps guild
+        description: Owns reviews for the customer apps guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-project
+    description: Create a project
+    operationId: createProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Billing portal
+        team_id: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      project_id: $response.body#/id
+  - stepId: read-project
+    description: Get the project
+    operationId: getProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: replace-project
+    description: Replace the project with a conditional PUT
+    operationId: updateProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: If-Match
+      in: header
+      value: $steps.read-project.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Billing portal
+        team_id: $steps.create-team.outputs.team_id
+        description: Customer billing web portal
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/description == 'Customer billing web portal'
+  - stepId: delete-project
+    description: Delete the project
+    operationId: deleteProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-project-gone
+    description: Get the project (deleted, expect not found)
+    operationId: getProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+    project_id: $steps.create-project.outputs.project_id
+- workflowId: J15-project-notes
+  summary: 'Maintain teams and projects: project note lifecycle (create, list, get, replace, patch, delete)'
+  description: 'A user creates a team and a project, records a project note, lists and reads the notes, replaces the note with a PUT, patches its content, then deletes the note and confirms it is gone (404). The project and team are then deleted and confirmed gone. Outcome: nothing remains. This workflow covers the J15 project notes sub-flow.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Delivery guild
+        description: Owns reviews for the delivery guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-project
+    description: Create a project
+    operationId: createProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Mobile app
+        team_id: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      project_id: $response.body#/id
+  - stepId: create-project-note
+    description: Create a project note
+    operationId: createProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Scope
+        content: Mobile app and its API.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      note_id: $response.body#/id
+  - stepId: list-project-notes
+    description: List project notes
+    operationId: listProjectNotes
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-project-note
+    description: Get the project note
+    operationId: getProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: project_note_id
+      in: path
+      value: $steps.create-project-note.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Scope'
+  - stepId: replace-project-note
+    description: Replace the project note
+    operationId: updateProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: project_note_id
+      in: path
+      value: $steps.create-project-note.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Scope
+        content: Mobile app, its API and the push service.
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: patch-project-note
+    description: Patch the project note content
+    operationId: patchProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: project_note_id
+      in: path
+      value: $steps.create-project-note.outputs.note_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /content
+          value: Mobile app, API, push service and analytics.
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/content == 'Mobile app, API, push service and analytics.'
+  - stepId: delete-project-note
+    description: Delete the project note
+    operationId: deleteProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: project_note_id
+      in: path
+      value: $steps.create-project-note.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-project-note-gone
+    description: Get the project note (deleted, expect not found)
+    operationId: getProjectNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: project_note_id
+      in: path
+      value: $steps.create-project-note.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-project
+    description: Delete the project
+    operationId: deleteProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+    project_id: $steps.create-project.outputs.project_id
+- workflowId: J15-project-metadata
+  summary: 'Maintain teams and projects: project metadata (create, bulk create, update, upsert, replace, delete)'
+  description: 'A user creates a team and a project, tags the project with metadata: create one key, bulk create two more, list, update a key by name, bulk upsert, bulk replace, then delete a key by its literal name and confirm a second delete returns 404. The project and team are then deleted and confirmed gone. Metadata lists are ordered by key, so every key is addressed by the literal name sent. The bulk upsert body is an array of key/value entries, which is what the server reads, although the spec declares a patch-request body for this operation. This workflow covers the J15 project metadata sub-flow.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Release guild
+        description: Owns reviews for the release guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-project
+    description: Create a project
+    operationId: createProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Data warehouse
+        team_id: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      project_id: $response.body#/id
+  - stepId: create-metadata
+    description: Create project metadata
+    operationId: createProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: cost_center
+        value: CC-1042
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: bulk-create-metadata
+    description: Bulk create project metadata
+    operationId: bulkCreateProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: tier
+          value: gold
+        - key: region
+          value: us-east
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-metadata
+    description: List project metadata
+    operationId: getProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: update-metadata-key
+    description: Update project metadata by key
+    operationId: updateProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: key
+      in: path
+      value: tier
+    requestBody:
+      contentType: application/json
+      payload:
+        key: tier
+        value: platinum
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-metadata
+    description: Bulk upsert project metadata
+    operationId: bulkUpsertProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: tier
+          value: silver
+        - key: sla
+          value: 24h
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-metadata
+    description: Bulk replace project metadata
+    operationId: bulkReplaceProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: tier
+          value: gold
+        - key: scratch
+          value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-metadata-key
+    description: Delete project metadata by key
+    operationId: deleteProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-metadata-key-again
+    description: Delete the same project metadata key again (expect not found)
+    operationId: deleteProjectMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-project
+    description: Delete the project
+    operationId: deleteProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+    project_id: $steps.create-project.outputs.project_id
+- workflowId: J15-teams-and-projects-failure-paths
+  summary: 'Maintain teams and projects (failure paths)'
+  description: 'Negative paths for journey J15. A team that still owns a project cannot be deleted (409); once the project is deleted the team can be, and deleting either a second time, or reading them, returns 404. Each assertion uses a status the spec declares.'
+  dependsOn:
+  - J15-maintain-teams-and-projects
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for a user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-team
+    description: Create a team
+    operationId: createTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Failure guild
+        description: Owns reviews for the failure guild area
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      team_id: $response.body#/id
+  - stepId: create-project
+    description: Create a project
+    operationId: createProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Doomed project
+        team_id: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      project_id: $response.body#/id
+  - stepId: delete-team-with-project
+    description: Delete a team that still owns a project (expect conflict)
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 409
+  - stepId: delete-project
+    description: Delete the project
+    operationId: deleteProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-project-again
+    description: Delete the project again (expect not found)
+    operationId: deleteProject
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: project_id
+      in: path
+      value: $steps.create-project.outputs.project_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-team
+    description: Delete the team
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: delete-team-again
+    description: Delete the team again (expect not found)
+    operationId: deleteTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: confirm-team-gone
+    description: Get the team (deleted, expect not found)
+    operationId: getTeam
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: team_id
+      in: path
+      value: $steps.create-team.outputs.team_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    team_id: $steps.create-team.outputs.team_id
+    project_id: $steps.create-project.outputs.project_id
 - workflowId: J11-admin-settings-failure-paths
   summary: Administer system settings, audit logs, and monitoring (failure paths)
   description: Negative paths for journey J11 (Administer system settings, audit logs, and monitoring). Each step
