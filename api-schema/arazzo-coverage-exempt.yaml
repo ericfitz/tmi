@@ -1,5 +1,5 @@
 # Operations that no Arazzo journey can drive over plain HTTP. Every entry needs a
-# reason, must exist in the spec, and must not be covered by a step (the check fails
+# reason, must exist in the spec, and must have no success-path step (the check fails
 # on stale entries). See scripts/check-arazzo-journeys.py.
 exempt:
   - operationId: handleOAuthCallback
@@ -16,3 +16,7 @@ exempt:
     reason: Needs a logout request from a real SAML IdP.
   - operationId: grantMicrosoftFilePermission
     reason: Needs live Microsoft Graph and a file picked in the browser.
+  - operationId: confirmIdentityLink
+    reason: Success path needs a real second identity-provider login that a workflow cannot drive.
+  - operationId: getPendingIdentityLink
+    reason: Success path needs a real second identity-provider login that a workflow cannot drive.

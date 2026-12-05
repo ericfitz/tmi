@@ -241,3 +241,68 @@ def test_operation_path_counts_as_covered(tmp_path):
     }
     r = run(tmp_path, [arazzo(wf)], exempt=[{"operationId": "opB", "reason": "x."}])
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def set_criterion(wf, idx, condition):
+    wf["steps"][idx]["successCriteria"] = [{"condition": condition}]
+    return wf
+
+
+def test_failure_only_operation_reports_no_success_path(tmp_path):
+    wf = chained("j1", ["opA", "opB", "opC"])
+    set_criterion(wf, 2, "$statusCode == 404")
+    r = run(tmp_path, [arazzo(wf)])
+    assert r.returncode == 1
+    assert "opC" in r.stdout
+    assert "no success-path step" in r.stdout
+    assert "not covered or exempt" not in r.stdout
+
+
+def test_unreferenced_operation_keeps_not_covered_message(tmp_path):
+    docs = [arazzo(chained("j1", ["opA", "opA", "opC"]))]
+    r = run(tmp_path, docs)
+    assert "opB is not covered or exempt" in r.stdout
+    assert "no success-path step" not in r.stdout
+
+
+def test_status_disjunction_with_success_counts(tmp_path):
+    wf = chained("j1", ["opA", "opB", "opC"])
+    set_criterion(wf, 0, "$statusCode == 200 || $statusCode == 404")
+    r = run(tmp_path, [arazzo(wf)])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_status_disjunction_all_failure_does_not_count(tmp_path):
+    wf = chained("j1", ["opA", "opB", "opC"])
+    set_criterion(wf, 2, "$statusCode == 404 || $statusCode == 404")
+    r = run(tmp_path, [arazzo(wf)])
+    assert r.returncode == 1
+    assert "opC" in r.stdout and "no success-path step" in r.stdout
+
+
+def test_redirect_step_counts(tmp_path):
+    spec = json.loads(json.dumps(SPEC))
+    spec["paths"]["/d"] = {
+        "get": {"operationId": "opD", "responses": {"302": {}, "404": {}}}
+    }
+    wf = chained("j1", ["opA", "opB", "opC"])
+    wf["steps"].append(step("s4", "opD", "302"))
+    r = run(tmp_path, [arazzo(wf)], spec=spec)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_exempt_with_only_failure_steps_passes(tmp_path):
+    wf = chained("j1", ["opA", "opB", "opC"])
+    set_criterion(wf, 2, "$statusCode == 404")
+    r = run(tmp_path, [arazzo(wf)], exempt=[{"operationId": "opC", "reason": "x."}])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_exempt_with_success_step_still_flagged(tmp_path):
+    r = run(
+        tmp_path,
+        full_docs(),
+        exempt=[{"operationId": "opC", "reason": "stale."}],
+    )
+    assert r.returncode == 1
+    assert "opC: exempt but also covered" in r.stdout

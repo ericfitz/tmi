@@ -15,9 +15,11 @@ has at least 3 steps and at least one step that uses $steps.<id>.outputs.<name>
 produced by an earlier step.
 
 Exempt list (api-schema/arazzo-coverage-exempt.yaml): every entry names an
-operation that exists in the spec, has a reason, and is not covered by a step.
+operation that exists in the spec, has a reason, and has no success-path step.
 
-Coverage: every spec operation is used by a step in some file, or is exempt.
+Coverage: every spec operation has a success-path step in some file, or is exempt.
+A success-path step asserts a 2xx or 3xx status (`$statusCode == 2xx/3xx`, alone or
+in a disjunction); steps asserting only 4xx/5xx do not make an operation covered.
 
 Usage: uv run scripts/check-arazzo-journeys.py [--files A.yaml ...] [--spec PATH]
            [--exempt PATH] [--skip-coverage | --uncovered]
@@ -87,6 +89,16 @@ def resolve_step_op(step, ops):
     return None
 
 
+def is_success_step(step):
+    """True when a success criterion asserts at least one 2xx or 3xx status."""
+    for c in step.get("successCriteria") or []:
+        cond = c.get("condition", "") if isinstance(c, dict) else ""
+        for code in re.findall(r"\$statusCode\s*==\s*(\d+)", cond):
+            if code[0] in "23":
+                return True
+    return False
+
+
 def check_journey_shape(doc, label):
     findings = []
     for w in doc.get("workflows", []):
@@ -117,14 +129,24 @@ def check_journey_shape(doc, label):
 
 
 def check_doc(doc, path, ops, errcodes):
-    """Per-file checks. Returns (findings, covered_operationIds, n_steps, n_4xx)."""
+    """Per-file checks.
+
+    Returns (findings, referenced_operationIds, success_operationIds, n_steps, n_4xx).
+    """
     label = str(path)
     errors = []
     covered = set()
+    success = set()
     n4xx = 0
     nsteps = 0
     if not isinstance(doc, dict) or "workflows" not in doc:
-        return [f"{label}: not an Arazzo document (no workflows)"], covered, 0, 0
+        return (
+            [f"{label}: not an Arazzo document (no workflows)"],
+            covered,
+            success,
+            0,
+            0,
+        )
     if doc.get("arazzo") != "1.0.1":
         errors.append(f"{label}: arazzo version is not 1.0.1")
     if doc.get("sourceDescriptions") != [
@@ -157,6 +179,8 @@ def check_doc(doc, path, ops, errcodes):
                 errors.append(f"{label}: {wid}/{sid}: operationId {oid} not in spec")
                 continue
             covered.add(oid)
+            if is_success_step(s):
+                success.add(oid)
             for strv in walk({k: v for k, v in s.items() if k != "description"}):
                 for kind, a, b in EXPR.findall(strv):
                     if kind == "inputs":
@@ -225,7 +249,7 @@ def check_doc(doc, path, ops, errcodes):
                         f"{label}: {wid}: output {name} refs undefined workflow output"
                     )
     errors.extend(check_journey_shape(doc, label))
-    return errors, covered, nsteps, n4xx
+    return errors, covered, success, nsteps, n4xx
 
 
 def load_exempt(path):
@@ -255,7 +279,9 @@ def check_exempt(entries, path, ops, covered):
         if not str(e.get("reason") or "").strip():
             findings.append(f"{path}: {oid}: exempt entry has no reason")
         if oid in covered:
-            findings.append(f"{path}: {oid}: exempt but also covered by a step")
+            findings.append(
+                f"{path}: {oid}: exempt but also covered by a success-path step"
+            )
     return findings
 
 
@@ -282,6 +308,7 @@ def main(argv=None):
     }
 
     covered = set()
+    success = set()
     nsteps = nworkflows = n4xx = 0
     for path in args.files:
         if not path.exists():
@@ -292,27 +319,31 @@ def main(argv=None):
         except yaml.YAMLError as exc:
             findings.append(f"{path}: invalid YAML: {exc}")
             continue
-        f, c, ns, n4 = check_doc(doc, path, ops, errcodes)
+        f, c, sc, ns, n4 = check_doc(doc, path, ops, errcodes)
         findings.extend(f)
         covered |= c
+        success |= sc
         nsteps += ns
         n4xx += n4
         nworkflows += len(doc.get("workflows", [])) if isinstance(doc, dict) else 0
 
-    uncovered = sorted(set(ops) - covered - exempt_ids)
+    uncovered = sorted(set(ops) - success - exempt_ids)
     if args.uncovered:
         for oid in uncovered:
             print(oid)
         return 0
 
-    findings.extend(check_exempt(entries, args.exempt, ops, covered))
+    findings.extend(check_exempt(entries, args.exempt, ops, success))
     if not args.skip_coverage:
         for oid in uncovered:
-            findings.append(f"coverage: operation {oid} is not covered or exempt")
+            if oid in covered:
+                findings.append(f"coverage: operation {oid} has no success-path step")
+            else:
+                findings.append(f"coverage: operation {oid} is not covered or exempt")
 
     print(
         f"workflows={nworkflows} steps={nsteps} 4xx_criteria={n4xx} "
-        f"covered={len(covered)} errors={len(findings)}"
+        f"covered={len(success)} errors={len(findings)}"
     )
     for e in findings:
         print("ERROR", e)
