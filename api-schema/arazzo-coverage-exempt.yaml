@@ -1,0 +1,18 @@
+# Operations that no Arazzo journey can drive over plain HTTP. Every entry needs a
+# reason, must exist in the spec, and must not be covered by a step (the check fails
+# on stale entries). See scripts/check-arazzo-journeys.py.
+exempt:
+  - operationId: handleOAuthCallback
+    reason: Browser redirect target of the IdP's authorization flow.
+  - operationId: contentOAuthCallback
+    reason: Browser redirect from a content provider's consent page.
+  - operationId: initiateSAMLLogin
+    reason: Starts a browser redirect to an external SAML IdP.
+  - operationId: processSAMLResponse
+    reason: Needs an assertion signed by a real SAML IdP.
+  - operationId: processSAMLLogout
+    reason: Needs a logout request from a real SAML IdP.
+  - operationId: processSAMLLogoutPost
+    reason: Needs a logout request from a real SAML IdP.
+  - operationId: grantMicrosoftFilePermission
+    reason: Needs live Microsoft Graph and a file picked in the browser.
