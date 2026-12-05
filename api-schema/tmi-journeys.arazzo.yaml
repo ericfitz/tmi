@@ -2744,6 +2744,967 @@ workflows:
     successCriteria:
     - condition: $statusCode == 403
     - condition: $response.body#/error == 'forbidden'
+- workflowId: J2-admin-edits-survey-and-manages-metadata
+  summary: Administer intake surveys (replace a survey and manage its metadata)
+  description: 'An administrator creates a survey, replaces its definition with a full PUT, then tags it with metadata: create, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key and confirm the deleted key is gone (404). Finally the survey (which has no responses) is deleted and confirmed gone. Outcome: only the replaced keys remained before deletion. This workflow covers the J2 survey metadata sub-flow.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-survey
+    description: Create a survey
+    operationId: createAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Metadata demo survey
+        version: '1'
+        status: inactive
+        survey_json:
+          pages:
+          - name: page1
+            elements:
+            - type: text
+              name: project_name
+              title: Project name
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_id: $response.body#/id
+  - stepId: replace-survey
+    description: Replace a survey definition (full PUT)
+    operationId: updateAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Metadata demo survey (revised)
+        version: '2'
+        status: inactive
+        survey_json:
+          pages:
+          - name: page1
+            elements:
+            - type: text
+              name: project_name
+              title: Project name
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/version == '2'
+  - stepId: create-metadata
+    description: Create survey metadata
+    operationId: createAdminSurveyMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: owner-team
+        value: payments
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: bulk-create-metadata
+    description: Bulk create survey metadata
+    operationId: bulkCreateAdminSurveyMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: data-class
+          value: confidential
+        - key: review-ticket
+          value: SEC-2001
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-metadata
+    description: List survey metadata
+    operationId: getAdminSurveyMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/0/key != null
+  - stepId: read-metadata-key
+    description: Get survey metadata by key
+    operationId: getAdminSurveyMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    - name: key
+      in: path
+      value: owner-team
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'payments'
+  - stepId: update-metadata-key
+    description: Update survey metadata by key
+    operationId: updateAdminSurveyMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    - name: key
+      in: path
+      value: owner-team
+    requestBody:
+      contentType: application/json
+      payload:
+        key: owner-team
+        value: payments-platform
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-metadata
+    description: Bulk upsert survey metadata
+    operationId: bulkUpsertAdminSurveyMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: data-class
+          value: restricted
+        - key: scratch-note
+          value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-metadata
+    description: Bulk replace survey metadata
+    operationId: bulkReplaceAdminSurveyMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: owner-team
+          value: payments-platform
+        - key: scratch-note
+          value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-metadata-key
+    description: Delete survey metadata by key
+    operationId: deleteAdminSurveyMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    - name: key
+      in: path
+      value: scratch-note
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-metadata-key
+    description: Get survey metadata by key (deleted, expect not found)
+    operationId: getAdminSurveyMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    - name: key
+      in: path
+      value: scratch-note
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-survey
+    description: Delete a survey (no responses, so allowed)
+    operationId: deleteAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-survey
+    description: Get a survey (deleted, expect not found)
+    operationId: getAdminSurvey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: survey_id
+      in: path
+      value: $steps.create-survey.outputs.survey_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    survey_id: $steps.create-survey.outputs.survey_id
+- workflowId: J3-requester-edits-draft-and-manages-response-metadata
+  summary: Requester completes and submits a survey response (replace a draft, tag it, and discard it)
+  description: 'A requester creates a draft response, replaces it with a conditional full PUT (ui_state and project_id included), lists their drafts, tags the draft with metadata (create, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key, then 404 for the deleted key), and finally discards the draft and confirms it is gone (404). Responses lock after submit, so every edit here targets a draft. The server does not yet emit the GET ETag the spec declares (#1317); If-Match chains from it as the spec requires. This workflow covers the J3 response edit and metadata sub-flow.'
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-draft
+    description: Create survey response
+    operationId: createIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        is_confidential: false
+        answers:
+          project_name: Draft project
+    successCriteria:
+    - condition: $statusCode == 201
+    - condition: $response.body#/status == 'draft'
+    outputs:
+      survey_response_id: $response.body#/id
+  - stepId: read-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: replace-draft
+    description: Replace survey response (full PUT, sends ui_state and project_id)
+    operationId: updateIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-draft.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        answers:
+          project_name: Revised draft project
+        ui_state:
+          currentPageNo: 1
+        project_id: null
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'draft'
+  - stepId: list-my-responses
+    description: List survey responses for this survey
+    operationId: listIntakeSurveyResponses
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_id
+      in: query
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+    - name: status
+      in: query
+      value: draft
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+  - stepId: create-metadata
+    description: Create survey response metadata
+    operationId: createIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: owner-team
+        value: payments
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: bulk-create-metadata
+    description: Bulk create survey response metadata
+    operationId: bulkCreateIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: data-class
+          value: confidential
+        - key: review-ticket
+          value: SEC-2001
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-metadata
+    description: List survey response metadata
+    operationId: getIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/0/key != null
+  - stepId: read-metadata-key
+    description: Get survey response metadata by key
+    operationId: getIntakeSurveyResponseMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    - name: key
+      in: path
+      value: owner-team
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'payments'
+  - stepId: update-metadata-key
+    description: Update survey response metadata by key
+    operationId: updateIntakeSurveyResponseMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    - name: key
+      in: path
+      value: owner-team
+    requestBody:
+      contentType: application/json
+      payload:
+        key: owner-team
+        value: payments-platform
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-metadata
+    description: Bulk upsert survey response metadata
+    operationId: bulkUpsertIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: data-class
+          value: restricted
+        - key: scratch-note
+          value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-metadata
+    description: Bulk replace survey response metadata
+    operationId: bulkReplaceIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        - key: owner-team
+          value: payments-platform
+        - key: scratch-note
+          value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-metadata-key
+    description: Delete survey response metadata by key
+    operationId: deleteIntakeSurveyResponseMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    - name: key
+      in: path
+      value: scratch-note
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-metadata-key
+    description: Get survey response metadata by key (deleted, expect not found)
+    operationId: getIntakeSurveyResponseMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    - name: key
+      in: path
+      value: scratch-note
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-draft
+    description: Delete the draft survey response
+    operationId: deleteIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-draft
+    description: Get survey response (deleted, expect not found)
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-draft.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    survey_response_id: $steps.create-draft.outputs.survey_response_id
+- workflowId: J3-requester-reads-triage-note
+  summary: Requester completes and submits a survey response (read a triage note on the submitted response)
+  description: 'A requester creates and submits a response; a reviewer records a triage note on it; the requester then reads that note through the read-only intake endpoint. Outcome: the submitter can see triager notes on their own response. The server does not yet emit the GET ETag the spec declares (#1317); If-Match chains from it as the spec requires. This workflow covers the J3 triage note read sub-flow.'
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-response
+    description: Own response for this sub-flow
+    operationId: createIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        answers:
+          project_name: Triage note demo
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_response_id: $response.body#/id
+  - stepId: read-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: submit
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-draft.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /status
+          value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'submitted'
+  - stepId: record-triage-note
+    description: Create a triage note
+    operationId: createTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Scope question
+        content: Please confirm the data classification.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      triage_note_id: $response.body#/id
+  - stepId: requester-reads-note
+    description: Get a triage note (read-only for the submitter)
+    operationId: getIntakeSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: triage_note_id
+      in: path
+      value: $steps.record-triage-note.outputs.triage_note_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Scope question'
+  outputs:
+    survey_response_id: $steps.create-response.outputs.survey_response_id
+- workflowId: J4-triager-reads-metadata-and-notes
+  summary: 'First triage: promote a response to security review (read metadata and notes)'
+  description: 'A requester tags a draft response with metadata and submits it. The triager reads the response metadata (list and by key), records a triage note, lists the notes and reads that note back. Outcome: triagers see the requester metadata and their own notes before promoting. The server does not yet emit the GET ETag the spec declares (#1317); If-Match chains from it as the spec requires. This workflow covers the J4 metadata and notes read sub-flow.'
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-response
+    description: Own response for this sub-flow
+    operationId: createIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        answers:
+          project_name: Triage reads demo
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_response_id: $response.body#/id
+  - stepId: create-metadata
+    description: Create survey response metadata
+    operationId: createIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: project-codename
+        value: falcon
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: read-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: submit
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-draft.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /status
+          value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'submitted'
+  - stepId: triage-list-metadata
+    description: Triager lists survey response metadata
+    operationId: getTriageSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/0/key == 'project-codename'
+  - stepId: triage-read-metadata-key
+    description: Triager gets survey response metadata by key
+    operationId: getTriageSurveyResponseMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: key
+      in: path
+      value: project-codename
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'falcon'
+  - stepId: record-triage-note
+    description: Create a triage note
+    operationId: createTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Triage assessment
+        content: Metadata and answers reviewed.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      triage_note_id: $response.body#/id
+  - stepId: triage-list-notes
+    description: List triage notes
+    operationId: listTriageSurveyResponseTriageNotes
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+  - stepId: triage-read-note
+    description: Get a triage note
+    operationId: getTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: triage_note_id
+      in: path
+      value: $steps.record-triage-note.outputs.triage_note_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/id == $steps.record-triage-note.outputs.triage_note_id
+  outputs:
+    survey_response_id: $steps.create-response.outputs.survey_response_id
+- workflowId: J7-triager-reads-metadata-and-notes-on-returned-response
+  summary: 'First triage: return a response for revision (read metadata and notes on the returned response)'
+  description: 'A requester tags a draft with metadata and submits it; the triager returns it for revision with revision_notes and records a triage note, then reads the response metadata (list and by key), lists the triage notes and reads the note back. Outcome: the triager can still read metadata and notes on a response in needs_revision. The server does not yet emit the GET ETag the spec declares (#1317); If-Match chains from it as the spec requires. This workflow covers the J7 metadata and notes read sub-flow.'
+  dependsOn:
+  - J3-requester-submits-survey-response
+  inputs:
+    type: object
+    properties:
+      requester_token:
+        type: string
+        description: Bearer access token for the requester (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for a Security Reviewers member (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-response
+    description: Own response for this sub-flow
+    operationId: createIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        answers:
+          project_name: Revision reads demo
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      survey_response_id: $response.body#/id
+  - stepId: create-metadata
+    description: Create survey response metadata
+    operationId: createIntakeSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: project-codename
+        value: falcon
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: read-draft
+    description: Get survey response
+    operationId: getIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: submit
+    description: Partial update survey response
+    operationId: patchIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-draft.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /status
+          value: submitted
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'submitted'
+  - stepId: return-for-revision
+    description: Partial update survey response for triage
+    operationId: patchTriageSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+        - op: replace
+          path: /status
+          value: needs_revision
+        - op: add
+          path: /revision_notes
+          value: Please describe the data flows.
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'needs_revision'
+  - stepId: record-triage-note
+    description: Create a triage note
+    operationId: createTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Revision request
+        content: Returned for more detail.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      triage_note_id: $response.body#/id
+  - stepId: triage-list-metadata
+    description: Triager lists survey response metadata
+    operationId: getTriageSurveyResponseMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/0/key == 'project-codename'
+  - stepId: triage-read-metadata-key
+    description: Triager gets survey response metadata by key
+    operationId: getTriageSurveyResponseMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: key
+      in: path
+      value: project-codename
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'falcon'
+  - stepId: triage-list-notes
+    description: List triage notes
+    operationId: listTriageSurveyResponseTriageNotes
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+  - stepId: triage-read-note
+    description: Get a triage note
+    operationId: getTriageSurveyResponseTriageNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: survey_response_id
+      in: path
+      value: $steps.create-response.outputs.survey_response_id
+    - name: triage_note_id
+      in: path
+      value: $steps.record-triage-note.outputs.triage_note_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/id == $steps.record-triage-note.outputs.triage_note_id
+  outputs:
+    survey_response_id: $steps.create-response.outputs.survey_response_id
 - workflowId: J2-survey-delete-failure-paths
   summary: Administer intake surveys (failure paths)
   description: Negative paths for journey J2 (Administer intake surveys), from requirements R20. Each step asserts
@@ -2905,6 +3866,29 @@ workflows:
     successCriteria:
     - condition: $statusCode == 409
     - condition: $response.body#/error == 'version_mismatch'
+  - stepId: replace-submitted-response
+    description: Full PUT is only allowed in draft or needs_revision; the response is locked after submit (409).
+    operationId: updateIntakeSurveyResponse
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.requester_token}
+    - name: survey_response_id
+      in: path
+      value: $workflows.J3-requester-submits-survey-response.outputs.survey_response_id
+    - name: If-Match
+      in: header
+      value: $steps.read-response.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        survey_id: $workflows.J3-requester-submits-survey-response.outputs.survey_id
+        answers:
+          project_name: x
+        ui_state: null
+        project_id: null
+    successCriteria:
+    - condition: $statusCode == 409
 - workflowId: J7-revision-failure-paths
   summary: 'First triage: return a response for revision (failure paths)'
   description: 'Negative paths for journey J7 (First triage: return a response for revision), from requirements
