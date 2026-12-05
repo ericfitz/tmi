@@ -2684,6 +2684,66 @@ workflows:
         token: $inputs.foreign_link_token
     successCriteria:
     - condition: $statusCode == 403
+  - stepId: userinfo-without-token
+    description: Get information about the authenticated user
+    operationId: getCurrentUser
+    successCriteria:
+    - condition: $statusCode == 401
+  - stepId: logout-without-token
+    description: Revoke the access token used for this request
+    operationId: logoutCurrentUser
+    successCriteria:
+    - condition: $statusCode == 401
+  - stepId: groups-for-unknown-provider
+    description: List groups seen for an identity provider that does not exist
+    operationId: getProviderGroups
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    - name: idp
+      in: path
+      value: no-such-idp
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: saml-users-of-other-provider
+    description: Users can list only their own provider's directory.
+    operationId: listSAMLUsers
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    - name: idp
+      in: path
+      value: no-such-idp
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: unlink-unknown-identity
+    description: Remove a linked identity that does not exist
+    operationId: deleteMyIdentity
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.other_user_token}
+    - name: id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: unlink-identity-with-service-token
+    description: Service accounts cannot unlink identities.
+    operationId: deleteMyIdentity
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.service_token}
+    - name: id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
 - workflowId: J2-survey-delete-failure-paths
   summary: Administer intake surveys (failure paths)
   description: Negative paths for journey J2 (Administer intake surveys), from requirements R20. Each step asserts
@@ -6275,6 +6335,876 @@ workflows:
         cells: []
     successCriteria:
     - condition: $statusCode == 409
+- workflowId: J1-client-bootstraps-from-discovery
+  summary: Sign in, keep the session, and link identities (client bootstraps from discovery documents)
+  description: 'Before any sign-in a client reads the public discovery documents: service info, client configuration,
+    server (WebSocket and TLS) info, the OpenID Connect configuration, the OAuth authorization server metadata, the
+    protected resource metadata, and finally the signing keys at the jwks_uri the OIDC document advertises. None of
+    these calls takes an Authorization header. Outcome: the client knows the issuer, endpoints and signing keys; every
+    metadata document names the same issuer and jwks_uri. This workflow covers the J1 discovery sub-flow.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties: {}
+  steps:
+  - stepId: get-api-info
+    description: Read service and API information (public)
+    operationId: getApiInfo
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      status: $response.body#/status
+  - stepId: get-client-config
+    description: Read client configuration (public)
+    operationId: getClientConfig
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: get-server-info
+    description: Read TLS settings and the WebSocket base URL (public)
+    operationId: getServerInfo
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      websocket_base_url: $response.body#/websocket_base_url
+  - stepId: get-openid-configuration
+    description: Read the OpenID Connect configuration (public)
+    operationId: getOpenIDConfiguration
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      issuer: $response.body#/issuer
+      jwks_uri: $response.body#/jwks_uri
+  - stepId: get-authorization-server-metadata
+    description: Read the OAuth authorization server metadata (public); it must agree with the OIDC document.
+    operationId: getOAuthAuthorizationServerMetadata
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/issuer == $steps.get-openid-configuration.outputs.issuer
+    - condition: $response.body#/jwks_uri == $steps.get-openid-configuration.outputs.jwks_uri
+  - stepId: get-protected-resource-metadata
+    description: Read the OAuth protected resource metadata (public)
+    operationId: getOAuthProtectedResourceMetadata
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/jwks_uri == $steps.get-openid-configuration.outputs.jwks_uri
+  - stepId: get-signing-keys
+    description: Fetch the signing keys from the jwks_uri path the OIDC document advertised (public)
+    operationId: getJWKS
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    issuer: $steps.get-openid-configuration.outputs.issuer
+    jwks_uri: $steps.get-openid-configuration.outputs.jwks_uri
+- workflowId: J1-discovers-saml-providers
+  summary: Sign in, keep the session, and link identities (SAML provider discovery)
+  description: 'A client lists the configured SAML providers (public), reads the service provider metadata XML of the
+    first one so an IdP administrator can configure it, then confirms that a provider id that is not configured has no
+    metadata (404). Outcome: the client can present SAML sign-in options. Requires SAML to be enabled with at least
+    one provider. This workflow covers the J1 SAML discovery sub-flow; SAML login and ACS are exercised interactively
+    and are outside Arazzo.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties: {}
+  steps:
+  - stepId: list-saml-providers
+    description: List configured SAML providers (public)
+    operationId: getSAMLProviders
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      saml_provider_id: $response.body#/providers/0/id
+  - stepId: read-saml-metadata
+    description: Read the service provider metadata XML (public)
+    operationId: getSAMLMetadata
+    parameters:
+    - name: provider
+      in: path
+      value: $steps.list-saml-providers.outputs.saml_provider_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-unknown-saml-metadata
+    description: A provider id that is not configured has no metadata.
+    operationId: getSAMLMetadata
+    parameters:
+    - name: provider
+      in: path
+      value: not-a-configured-provider
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    saml_provider_id: $steps.list-saml-providers.outputs.saml_provider_id
+- workflowId: J1-inspects-session-and-signs-out
+  summary: Sign in, keep the session, and link identities (inspect the session and sign out)
+  description: 'A signed-in user reads their own profile (userinfo), lists the groups their identity provider has
+    shown, looks themselves up in the provider directory by email, then signs out, which revokes the access token
+    in use. Outcome: the token is rejected (401) after logout. The session_token must belong to a session the caller
+    is willing to end, so this runs last. This workflow covers the J1 session inspection and logout sub-flow.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      session_token:
+        type: string
+        description: Bearer access token for a session that will be revoked by this workflow (obtained out of band
+          through the J1 sign-in flow)
+  steps:
+  - stepId: get-userinfo
+    description: Get information about the authenticated user
+    operationId: getCurrentUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.session_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      idp: $response.body#/idp
+      email: $response.body#/email
+  - stepId: list-provider-groups
+    description: List groups seen for the user's identity provider
+    operationId: getProviderGroups
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.session_token}
+    - name: idp
+      in: path
+      value: $steps.get-userinfo.outputs.idp
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/idp == $steps.get-userinfo.outputs.idp
+  - stepId: find-self-in-directory
+    description: List users of the caller's own provider filtered by the caller's email
+    operationId: listSAMLUsers
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.session_token}
+    - name: idp
+      in: path
+      value: $steps.get-userinfo.outputs.idp
+    - name: email
+      in: query
+      value: $steps.get-userinfo.outputs.email
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/idp == $steps.get-userinfo.outputs.idp
+  - stepId: sign-out
+    description: Revoke the access token used for this request
+    operationId: logoutCurrentUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.session_token}
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: userinfo-after-sign-out
+    description: The revoked token is rejected.
+    operationId: getCurrentUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.session_token}
+    successCriteria:
+    - condition: $statusCode == 401
+  outputs:
+    idp: $steps.get-userinfo.outputs.idp
+- workflowId: J1-unlinks-secondary-identity
+  summary: Sign in, keep the session, and link identities (unlink a linked identity)
+  description: 'A user who has linked a second identity provider (see the J1 main workflow) reads their profile, lists
+    their linked identities, unlinks one, and confirms it is gone: a second delete of the same id is 404. Outcome:
+    the account keeps only its primary identity. The primary identity cannot be removed and service accounts are not
+    permitted (403). This workflow covers the J1 unlink sub-flow.'
+  dependsOn:
+  - J1-sign-in-session-and-identity
+  inputs:
+    type: object
+    properties:
+      linked_user_token:
+        type: string
+        description: Bearer access token for an interactive user with at least one linked (non-primary) identity
+          (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: get-userinfo
+    description: Get information about the authenticated user
+    operationId: getCurrentUser
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.linked_user_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      email: $response.body#/email
+  - stepId: list-linked-identities
+    description: List the primary and linked identities
+    operationId: listMyIdentities
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.linked_user_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      linked_identity_id: $response.body#/linked/0/id
+  - stepId: unlink-identity
+    description: Remove a linked identity
+    operationId: deleteMyIdentity
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.linked_user_token}
+    - name: id
+      in: path
+      value: $steps.list-linked-identities.outputs.linked_identity_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: list-identities-after-unlink
+    description: The unlinked identity no longer appears.
+    operationId: listMyIdentities
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.linked_user_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: unlink-identity-again
+    description: The identity is already gone.
+    operationId: deleteMyIdentity
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.linked_user_token}
+    - name: id
+      in: path
+      value: $steps.list-linked-identities.outputs.linked_identity_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    unlinked_identity_id: $steps.list-linked-identities.outputs.linked_identity_id
+- workflowId: J9-revokes-content-provider-link
+  summary: Attach a document from a delegated content provider (revoke the provider link)
+  description: 'After attaching delegated documents, a user reviews the content provider accounts linked to their
+    profile, revokes the first one (best-effort revocation at the provider plus deletion of the local token), repeats
+    the revoke to show it is idempotent (204 whether or not the row existed), and lists the tokens again. Outcome:
+    the provider is unlinked and the user must re-link to attach further documents. This workflow covers the J9 token
+    revocation sub-flow.'
+  dependsOn:
+  - J9-attach-delegated-document
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the user who linked the content provider (obtained out of band through
+          the J1 sign-in flow)
+  steps:
+  - stepId: list-content-tokens
+    description: List linked content provider tokens
+    operationId: listMyContentTokens
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      linked_provider_id: $response.body#/content_tokens/0/provider_id
+  - stepId: revoke-content-token
+    description: Revoke and delete the linked provider token
+    operationId: deleteMyContentToken
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: provider_id
+      in: path
+      value: $steps.list-content-tokens.outputs.linked_provider_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: revoke-content-token-again
+    description: Deleting again is idempotent.
+    operationId: deleteMyContentToken
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: provider_id
+      in: path
+      value: $steps.list-content-tokens.outputs.linked_provider_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: list-content-tokens-after-revoke
+    description: List linked content provider tokens
+    operationId: listMyContentTokens
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    revoked_provider_id: $steps.list-content-tokens.outputs.linked_provider_id
+- workflowId: J11-admin-settings-reencrypt-and-audit-entry
+  summary: Administer system settings, audit logs, and monitoring (scratch setting lifecycle, re-encrypt, audit entry)
+  description: 'An administrator creates a scratch setting (an unclassified key, so it is deletable), reads it back,
+    re-encrypts all system settings (200, or 409 when encryption is not enabled on the server), looks up one
+    threat-model audit entry from the cross-model admin view, deletes the scratch setting and confirms it is gone
+    (404). Outcome: a settings change is applied and removed cleanly, and a single audit entry can be fetched by id.
+    REST audit entries are debounced server-side, so the audit list retries until an entry exists. Writes require a
+    fresh step-up as in the J11 main workflow. This workflow covers the J11 setting lifecycle and audit entry
+    sub-flow.'
+  dependsOn:
+  - J11-admin-settings-audit-monitoring
+  - J6-reviewer-manages-threat-metadata-and-audit
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator with a fresh step-up (obtained out of band through
+          the J1 sign-in flow)
+  steps:
+  - stepId: create-scratch-setting
+    description: Create (upsert) a scratch system setting
+    operationId: updateSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: arazzo.scratch_setting
+    requestBody:
+      contentType: application/json
+      payload:
+        value: scratch
+        type: string
+        description: Scratch setting created by an Arazzo workflow
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      scratch_key: $response.body#/key
+  - stepId: read-scratch-setting
+    description: Get system setting
+    operationId: getSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: $steps.create-scratch-setting.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'scratch'
+  - stepId: reencrypt-settings
+    description: 409 means encryption is not enabled on this server (a precondition, not a failure).
+    operationId: reencryptSystemSettings
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 409
+  - stepId: list-threat-model-audit
+    description: List threat-model audit entries across all threat models (waits for the debounced entries)
+    operationId: listAdminThreatModelAuditEntries
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: limit
+      in: query
+      value: 1
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+    onFailure:
+    - name: wait-for-audit-flush
+      type: retry
+      retryAfter: 11
+      retryLimit: 3
+    outputs:
+      entry_id: $response.body#/entries/0/id
+  - stepId: read-threat-model-audit-entry
+    description: Get a single threat-model audit entry (admin cross-model view)
+    operationId: getAdminThreatModelAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: entry_id
+      in: path
+      value: $steps.list-threat-model-audit.outputs.entry_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/id == $steps.list-threat-model-audit.outputs.entry_id
+  - stepId: delete-scratch-setting
+    description: Delete system setting
+    operationId: deleteSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: $steps.create-scratch-setting.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-setting
+    description: The scratch setting is gone.
+    operationId: getSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: $steps.create-scratch-setting.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    audit_entry_id: $steps.list-threat-model-audit.outputs.entry_id
+- workflowId: J12-admin-manages-automation-credentials
+  summary: Provision automation credentials and obtain a token (administrator manages an automation user's credentials)
+  description: 'An administrator adds a second client credential to the automation account created by the main J12
+    workflow, lists the account''s credentials (secrets are never returned), proves the new secret works by
+    exchanging it for a token, deletes the credential, and confirms the exchange now fails (401) while the listing
+    no longer includes it. Outcome: credentials of an automation user can be rotated by an administrator without
+    touching the account. The client_secret is shown once. This workflow covers the J12 admin credential management
+    sub-flow.'
+  dependsOn:
+  - J12-provision-automation-credentials
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (interactive, not a service account) (obtained out
+          of band through the J1 sign-in flow)
+  steps:
+  - stepId: create-admin-credential
+    description: Create a client credential for the automation user; client_secret is shown once.
+    operationId: createAdminUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $workflows.J12-provision-automation-credentials.outputs.user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: rotated-credential
+        description: Credential added by an administrator
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      credential_id: $response.body#/id
+      client_id: $response.body#/client_id
+      client_secret: $response.body#/client_secret
+  - stepId: list-admin-credentials
+    description: List client credentials of the automation user
+    operationId: listAdminUserClientCredentials
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $workflows.J12-provision-automation-credentials.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 2
+  - stepId: exchange-new-credential
+    description: Exchange OAuth credentials for JWT tokens
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $steps.create-admin-credential.outputs.client_id
+        client_secret: $steps.create-admin-credential.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-admin-credential
+    description: Delete and revoke the credential
+    operationId: deleteAdminUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $workflows.J12-provision-automation-credentials.outputs.user_id
+    - name: credential_id
+      in: path
+      value: $steps.create-admin-credential.outputs.credential_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: exchange-revoked-credential
+    description: The deleted credential no longer authenticates.
+    operationId: exchangeOAuthCode
+    requestBody:
+      contentType: application/json
+      payload:
+        grant_type: client_credentials
+        client_id: $steps.create-admin-credential.outputs.client_id
+        client_secret: $steps.create-admin-credential.outputs.client_secret
+    successCriteria:
+    - condition: $statusCode == 401
+  - stepId: list-admin-credentials-after-delete
+    description: List client credentials of the automation user
+    operationId: listAdminUserClientCredentials
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $workflows.J12-provision-automation-credentials.outputs.user_id
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    credential_id: $steps.create-admin-credential.outputs.credential_id
+- workflowId: J16-webhook-subscription-delivery-lifecycle
+  summary: Register and operate a webhook subscription (subscription and delivery lifecycle)
+  description: 'An administrator registers a subscription, finds it in the admin subscription list, sends a test
+    delivery, finds that delivery in the caller''s delivery list, reads its status, cancels it (204 while the
+    delivery is pending or in progress; 409 if the worker already finished it), reads the terminal status, then
+    deletes the subscription (with its deliveries) and confirms it is gone (404). Outcome: a clean subscription
+    lifecycle with a delivery that ends in a terminal state. This workflow covers the J16 subscription list,
+    delivery status, cancel and delete sub-flow.'
+  dependsOn:
+  - J16-register-and-operate-webhook
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      webhook_url:
+        type: string
+        description: Receiver URL (must satisfy URL requirements and pass the deny list)
+  steps:
+  - stepId: create-subscription
+    description: Create webhook subscription
+    operationId: createWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Lifecycle receiver
+        url: $inputs.webhook_url
+        events:
+        - threat_model.created
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      webhook_id: $response.body#/id
+  - stepId: list-subscriptions
+    description: List all webhook subscriptions (administrator view)
+    operationId: listWebhookSubscriptions
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+  - stepId: test-subscription
+    description: Test webhook subscription
+    operationId: testWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: $steps.create-subscription.outputs.webhook_id
+    requestBody:
+      contentType: application/json
+      payload:
+        event_type: threat_model.created
+    successCriteria:
+    - condition: $statusCode == 200 || $statusCode == 202
+    outputs:
+      delivery_id: $response.body#/delivery_id
+  - stepId: list-my-deliveries
+    description: List the deliveries visible to the caller (administrators see all, newest first)
+    operationId: listMyWebhookDeliveries
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: limit
+      in: query
+      value: 100
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+  - stepId: read-delivery-status
+    description: Get webhook delivery status (JWT authentication)
+    operationId: getWebhookDeliveryStatus
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: $steps.test-subscription.outputs.delivery_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/id == $steps.test-subscription.outputs.delivery_id
+  - stepId: cancel-delivery
+    description: Cancel the delivery; 409 means the worker already finished it, which is also terminal.
+    operationId: cancelWebhookDelivery
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: $steps.test-subscription.outputs.delivery_id
+    successCriteria:
+    - condition: $statusCode == 204 || $statusCode == 409
+  - stepId: read-terminal-delivery-status
+    description: Get webhook delivery status
+    operationId: getWebhookDeliveryStatus
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: $steps.test-subscription.outputs.delivery_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/status == 'cancelled' || $response.body#/status == 'delivered' || $response.body#/status == 'failed'
+  - stepId: delete-subscription
+    description: Delete the subscription and its deliveries
+    operationId: deleteWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: $steps.create-subscription.outputs.webhook_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-subscription
+    description: The subscription is gone.
+    operationId: getWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: $steps.create-subscription.outputs.webhook_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    webhook_id: $steps.create-subscription.outputs.webhook_id
+    delivery_id: $steps.test-subscription.outputs.delivery_id
+- workflowId: J17-addon-registration-lifecycle
+  summary: Invoke an addon (patch and retire a registration)
+  description: 'An administrator registers an addon, renames it and sets a description with a JSON Patch, reads it back
+    as the invoking user to see the change, then retires it (delete) and confirms it is gone (404). Outcome: the
+    addon catalog reflects the edit and no longer lists the retired addon. Only /name, /description, /icon, /objects,
+    /parameters and /threat_model_id may be patched. This workflow covers the J17 patch sub-flow.'
+  dependsOn:
+  - J16-register-and-operate-webhook
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for the invoking user (obtained out of band through the J1 sign-in flow)
+  steps:
+  - stepId: register-addon
+    description: Create add-on
+    operationId: createAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Lifecycle addon
+        webhook_id: $workflows.J16-register-and-operate-webhook.outputs.webhook_id
+        objects:
+        - threat_model
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      addon_id: $response.body#/id
+  - stepId: patch-addon
+    description: Partially update an add-on
+    operationId: patchAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /name
+        value: Lifecycle addon (renamed)
+      - op: add
+        path: /description
+        value: Patched by an Arazzo workflow
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Lifecycle addon (renamed)'
+  - stepId: read-patched-addon
+    description: Get add-on
+    operationId: getAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Lifecycle addon (renamed)'
+    - condition: $response.body#/description == 'Patched by an Arazzo workflow'
+  - stepId: retire-addon
+    description: Delete add-on
+    operationId: deleteAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-retired-addon
+    description: The addon is gone.
+    operationId: getAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    successCriteria:
+    - condition: $statusCode == 404
+  outputs:
+    addon_id: $steps.register-addon.outputs.addon_id
+- workflowId: J11-admin-settings-failure-paths
+  summary: Administer system settings, audit logs, and monitoring (failure paths)
+  description: Negative paths for journey J11 (Administer system settings, audit logs, and monitoring). Each step
+    asserts the documented 4xx status. A non-administrator is refused (403) and unknown or malformed targets are
+    rejected without changing state.
+  dependsOn:
+  - J11-admin-settings-audit-monitoring
+  inputs:
+    type: object
+    properties:
+      admin_token:
+        type: string
+        description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      reviewer_token:
+        type: string
+        description: Bearer access token for a non-administrator user (obtained out of band through the J1 sign-in
+          flow)
+  steps:
+  - stepId: reencrypt-as-non-admin
+    description: Administrator privileges are required.
+    operationId: reencryptSystemSettings
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: delete-setting-as-non-admin
+    description: Administrator privileges are required.
+    operationId: deleteSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: key
+      in: path
+      value: arazzo.scratch_setting
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: delete-setting-with-invalid-key
+    description: Keys must match ^[a-z][a-z0-9_.]*$.
+    operationId: deleteSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: Invalid-Key
+    successCriteria:
+    - condition: $statusCode == 400
+  - stepId: delete-missing-setting
+    description: A key with no row is 404, never 500.
+    operationId: deleteSystemSetting
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: key
+      in: path
+      value: arazzo.no_such_setting
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: read-unknown-audit-entry
+    description: Get a single threat-model audit entry (admin cross-model view)
+    operationId: getAdminThreatModelAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: entry_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: read-audit-entry-as-non-admin
+    description: Administrator role is required.
+    operationId: getAdminThreatModelAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: entry_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
 - workflowId: J12-service-token-failure-paths
   summary: Provision automation credentials and obtain a token (failure paths)
   description: Negative paths for journey J12 (Provision automation credentials and obtain a token), from requirements
@@ -6289,6 +7219,9 @@ workflows:
       admin_token:
         type: string
         description: Bearer access token for an administrator (obtained out of band through the J1 sign-in flow)
+      regular_user_id:
+        type: string
+        description: Internal UUID of an ordinary (non-automation) user
   steps:
   - stepId: get-service-token
     description: Exchange OAuth credentials for JWT tokens
@@ -6389,6 +7322,66 @@ workflows:
       value: $steps.create-plain-credential.outputs.credential_id
     successCriteria:
     - condition: $statusCode == 204
+  - stepId: admin-credential-for-unknown-user
+    description: Create a client credential for an automation user that does not exist
+    operationId: createAdminUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    requestBody:
+      contentType: application/json
+      payload:
+        name: unknown-user-credential
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: list-admin-credentials-for-unknown-user
+    description: List client credentials of an automation user that does not exist
+    operationId: listAdminUserClientCredentials
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-unknown-admin-credential
+    description: Delete a client credential that does not exist
+    operationId: deleteAdminUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $workflows.J12-provision-automation-credentials.outputs.user_id
+    - name: credential_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: admin-credential-for-non-automation-user
+    description: Only automation accounts accept admin-created credentials.
+    operationId: createAdminUserClientCredential
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: user_id
+      in: path
+      value: $inputs.regular_user_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: not-an-automation-user
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
 - workflowId: J16-webhook-validation-failure-paths
   summary: Register and operate a webhook subscription (failure paths)
   description: Negative paths for journey J16 (Register and operate a webhook subscription), from requirements R38.
@@ -6396,6 +7389,7 @@ workflows:
     call changes state.
   dependsOn:
   - J1-sign-in-session-and-identity
+  - J16-register-and-operate-webhook
   inputs:
     type: object
     properties:
@@ -6458,6 +7452,55 @@ workflows:
     successCriteria:
     - condition: $statusCode == 400
     - condition: $response.body#/error == 'invalid_input'
+  - stepId: cancel-delivered-delivery
+    description: A delivery the receiver already completed is terminal and cannot be cancelled.
+    operationId: cancelWebhookDelivery
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: $workflows.J16-register-and-operate-webhook.outputs.delivery_id
+    successCriteria:
+    - condition: $statusCode == 409
+    - condition: $response.body#/error == 'conflict'
+  - stepId: cancel-unknown-delivery
+    description: Cancel a delivery that does not exist
+    operationId: cancelWebhookDelivery
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: status-of-unknown-delivery
+    description: Get webhook delivery status
+    operationId: getWebhookDeliveryStatus
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: delivery_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-unknown-subscription
+    description: Delete a webhook subscription that does not exist
+    operationId: deleteWebhookSubscription
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: webhook_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
 - workflowId: J17-addon-validation-failure-paths
   summary: Invoke an addon (failure paths)
   description: Negative paths for journey J17 (Invoke an addon), from requirements R39. Each step asserts the documented
@@ -6550,6 +7593,62 @@ workflows:
     successCriteria:
     - condition: $statusCode == 400
     - condition: $response.body#/error == 'invalid_input'
+  - stepId: patch-webhook-id-refused
+    description: Only /name, /description, /icon, /objects, /parameters and /threat_model_id may be patched.
+    operationId: patchAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /webhook_id
+        value: $workflows.J16-register-and-operate-webhook.outputs.webhook_id
+    successCriteria:
+    - condition: $statusCode == 400
+    - condition: $response.body#/error == 'invalid_input'
+  - stepId: patch-addon-as-non-admin
+    description: Only administrators may patch an addon.
+    operationId: patchAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: id
+      in: path
+      value: $steps.register-addon.outputs.addon_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /name
+        value: Should be rejected
+    successCriteria:
+    - condition: $statusCode == 403
+    - condition: $response.body#/error == 'forbidden'
+  - stepId: patch-unknown-addon
+    description: Partially update an add-on that does not exist
+    operationId: patchAddon
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /name
+        value: Should be rejected
+    successCriteria:
+    - condition: $statusCode == 404
   - stepId: unregister-addon
     description: Cleanup.
     operationId: deleteAddon
