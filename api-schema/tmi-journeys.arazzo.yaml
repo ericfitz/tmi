@@ -3080,7 +3080,7 @@ workflows:
     threat_model_id: $steps.create-threat-model.outputs.threat_model_id
 - workflowId: J6-reviewer-rolls-back-threat-model-edit
   summary: Security reviewer reviews, adds, and edits the threat model (roll back an edit from the audit trail)
-  description: 'The reviewer creates a threat model, replaces its description, waits for the audit entry, and rolls the model back to that entry. REST audit entries are debounced server-side (about 10 seconds per object), so the audit-trail step retries until the entry appears. A version snapshot holds the state before its mutation, so rolling back to the update entry restores the original description, undoing the edit. Outcome: the model is back to its pre-edit state and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow.'
+  description: 'The reviewer creates a threat model, waits for its create audit entry, edits the description, and rolls the model back to the create entry. REST audit entries are debounced server-side (about 10 seconds per object, and a mutation inside the window coalesces into the pending entry), so the flow waits for the create entry to flush on its own before editing; the audit step retries until it appears. The create entry is version 1, which is always stored as a full checkpoint, so it can be rolled back to (later versions are diffs and may return 410). Outcome: the model is back to its original description and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow.'
   inputs:
     type: object
     properties:
@@ -3106,6 +3106,47 @@ workflows:
     - condition: $statusCode == 201
     outputs:
       threat_model_id: $response.body#/id
+  - stepId: find-create-entry
+    description: List audit trail for a threat model and all sub-objects (waits for the debounced entry)
+    operationId: getThreatModelAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    - name: object_type
+      in: query
+      value: threat_model
+    - name: change_type
+      in: query
+      value: created
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+    onFailure:
+    - name: wait-for-audit-flush
+      type: retry
+      retryAfter: 11
+      retryLimit: 3
+    outputs:
+      entry_id: $response.body#/audit_entries/0/id
+  - stepId: read-audit-entry
+    description: Get a single audit trail entry
+    operationId: getAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    - name: entry_id
+      in: path
+      value: $steps.find-create-entry.outputs.entry_id
+    successCriteria:
+    - condition: $statusCode == 200
   - stepId: read-threat-model
     description: Retrieve a threat model
     operationId: getThreatModel
@@ -3141,48 +3182,7 @@ workflows:
         threat_model_framework: STRIDE
     successCriteria:
     - condition: $statusCode == 200
-  - stepId: find-update-entry
-    description: List audit trail for a threat model and all sub-objects (waits for the debounced entry)
-    operationId: getThreatModelAuditTrail
-    parameters:
-    - name: Authorization
-      in: header
-      value: Bearer {$inputs.reviewer_token}
-    - name: threat_model_id
-      in: path
-      value: $steps.create-threat-model.outputs.threat_model_id
-    - name: object_type
-      in: query
-      value: threat_model
-    - name: change_type
-      in: query
-      value: updated
-    successCriteria:
-    - condition: $statusCode == 200
-    - condition: $response.body#/total >= 1
-    onFailure:
-    - name: wait-for-audit-flush
-      type: retry
-      retryAfter: 11
-      retryLimit: 3
-    outputs:
-      entry_id: $response.body#/audit_entries/0/id
-  - stepId: read-audit-entry
-    description: Get a single audit trail entry
-    operationId: getAuditEntry
-    parameters:
-    - name: Authorization
-      in: header
-      value: Bearer {$inputs.reviewer_token}
-    - name: threat_model_id
-      in: path
-      value: $steps.create-threat-model.outputs.threat_model_id
-    - name: entry_id
-      in: path
-      value: $steps.find-update-entry.outputs.entry_id
-    successCriteria:
-    - condition: $statusCode == 200
-  - stepId: rollback-to-update
+  - stepId: rollback-to-create
     description: Roll back to an audit entry version
     operationId: rollbackToVersion
     parameters:
@@ -3194,7 +3194,7 @@ workflows:
       value: $steps.create-threat-model.outputs.threat_model_id
     - name: entry_id
       in: path
-      value: $steps.find-update-entry.outputs.entry_id
+      value: $steps.find-create-entry.outputs.entry_id
     successCriteria:
     - condition: $statusCode == 200
   - stepId: read-rolled-back
