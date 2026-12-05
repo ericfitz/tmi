@@ -184,7 +184,7 @@ Work is NOT complete until `git push` succeeds. When ending a work session:
 
 ## Related Projects
 
-- `~/Projects/tmi`: verbose unit output lands in `/tmp/tmi-test-unit-*`; use `rg -n '^--- FAIL' <log>` instead of `sed -n` over large ranges (42KB overflow). `pnpm run arazzo:lint` needs `--ruleset arazzo-spectral.yaml`.
+- `~/Projects/tmi`: verbose unit output lands in `/tmp/tmi-test-unit-*`; use `rg -n '^--- FAIL' <log>` instead of `sed -n` over large ranges (42KB overflow). `pnpm run arazzo:lint:journeys` runs `scripts/lint-arazzo-journeys.sh`.
 - `~/Projects/tmi-ux` (Angular, pnpm): `pnpm run lint:all`, `pnpm exec vitest run <spec>`, `pnpm run build:aws`. `build:aws` font inlining needs network to Google Fonts; a fonts failure is environmental, not code. Auto-merge is disabled on the repo (`gh pr merge --auto` fails); use `gh pr checks N --watch` then plain `gh pr merge N --squash --delete-branch`.
 
 ## AWS guidance

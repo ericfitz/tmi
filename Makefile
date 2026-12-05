@@ -750,26 +750,7 @@ build-with-sbom: build-server generate-sbom
 # VALIDATION TARGETS
 # ============================================================================
 
-.PHONY: validate-openapi parse-openapi-validation validate-asyncapi arazzo-install arazzo-scaffold arazzo-enhance generate-arazzo validate-arazzo
-
-# ============================================================================
-# ARAZZO WORKFLOW GENERATION
-# ============================================================================
-
-arazzo-install:
-	@uv run scripts/manage-arazzo.py install
-
-arazzo-scaffold: arazzo-install
-	@uv run scripts/manage-arazzo.py scaffold
-
-arazzo-enhance:
-	@uv run scripts/manage-arazzo.py enhance
-
-generate-arazzo:
-	@uv run scripts/manage-arazzo.py generate
-
-validate-arazzo:
-	@uv run scripts/validate-arazzo.py api-schema/tmi.arazzo.yaml api-schema/tmi.arazzo.json
+.PHONY: validate-openapi parse-openapi-validation validate-asyncapi
 
 # ============================================================================
 # OPENAPI/ASYNCAPI VALIDATION
