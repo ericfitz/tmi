@@ -983,6 +983,7 @@ workflows:
   outputs:
     threat_model_id: $workflows.J6-reviewer-edits-threat-model.outputs.threat_model_id
     asset_id: $steps.create-asset.outputs.asset_id
+    repository_id: $steps.create-repository.outputs.repository_id
     note_id: $steps.create-note.outputs.note_id
 - workflowId: J6-reviewer-builds-diagram-and-shares-model
   summary: Security reviewer reviews, adds, and edits the threat model (diagram, metadata, sharing)
@@ -4604,6 +4605,736 @@ workflows:
   outputs:
     threat_model_id: $workflows.J6-reviewer-edits-and-restores-documents.outputs.threat_model_id
     document_id: $workflows.J6-reviewer-edits-and-restores-documents.outputs.document_id
+- workflowId: J6-reviewer-edits-and-restores-repositories
+  summary: Security reviewer reviews, adds, and edits the threat model (source repository lifecycle, bulk create, replace, patch, bulk upsert, delete, restore)
+  description: "The reviewer bulk creates two source repositories, lists them, replaces the first with a PUT, patches it, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both repositories exist and the restored repository keeps its content. This workflow covers the J6 repository sub-flow."
+  dependsOn:
+  - J6-reviewer-adds-assets-documents-repositories-notes
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: bulk-create-repositories
+    description: Bulk create source repositories
+    operationId: bulkCreateThreatModelRepositories
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload: [{"name": "Payments service", "type": "git", "uri": "https://github.com/example/payments.git"}, {"name": "Infrastructure code", "type": "git", "uri": "https://github.com/example/infra.git"}]
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_id: $response.body#/0/id
+      second_id: $response.body#/1/id
+  - stepId: list-repositories
+    description: List source repositories in a threat model
+    operationId: getThreatModelRepositories
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 2
+  - stepId: read-repository
+    description: Get a specific source repository
+    operationId: getThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.first_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: replace-repository
+    description: Replace a source repository
+    operationId: updateThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.first_id
+    requestBody:
+      contentType: application/json
+      payload: {"name": "Payments service", "type": "git", "uri": "https://github.com/example/payments.git", "description": "Card processing service", "parameters": {"refType": "branch", "refValue": "main"}}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: patch-repository
+    description: Partially update a source repository
+    operationId: patchThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.first_id
+    requestBody:
+      contentType: application/json-patch+json
+      payload: [{"op": "replace", "path": "/description", "value": "Card processing service, PCI scope"}]
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-repositories
+    description: Bulk upsert source repositories (update existing)
+    operationId: bulkUpsertThreatModelRepositories
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload: [{"id": "$steps.bulk-create-repositories.outputs.first_id", "name": "Payments service", "type": "git", "uri": "https://github.com/example/payments.git", "description": "Payments, reviewed"}, {"id": "$steps.bulk-create-repositories.outputs.second_id", "name": "Infrastructure code", "type": "git", "uri": "https://github.com/example/infra.git", "description": "Terraform and CI"}]
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-repository
+    description: Delete a source repository
+    operationId: deleteThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-repository
+    description: Get a specific source repository (deleted, expect not found)
+    operationId: getThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: restore-repository
+    description: Restore a soft-deleted source repository
+    operationId: restoreRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-restored-repository
+    description: Get a specific source repository (restored)
+    operationId: getThreatModelRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $steps.bulk-create-repositories.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Infrastructure code'
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    repository_id: $steps.bulk-create-repositories.outputs.first_id
+- workflowId: J6-reviewer-manages-repository-metadata-and-audit
+  summary: Security reviewer reviews, adds, and edits the threat model (source repository metadata lifecycle and audit trail)
+  description: "The reviewer tags the first source repository with metadata: create one entry, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key and confirm it is gone (404), then reads the repository audit trail. Outcome: the repository carries the replaced metadata and its history is visible (REST audit entries are debounced server-side, so the audit step retries until an entry exists). This workflow covers the J6 repository metadata and audit sub-flow."
+  dependsOn:
+  - J6-reviewer-edits-and-restores-repositories
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-repository-metadata
+    description: Create source repository metadata
+    operationId: createRepositoryMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    requestBody:
+      contentType: application/json
+      payload: {"key": "classification", "value": "restricted"}
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_key: $response.body#/key
+  - stepId: bulk-create-repository-metadata
+    description: Bulk create source repository metadata
+    operationId: bulkCreateRepositoryMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    requestBody:
+      contentType: application/json
+      payload: [{"key": "owner", "value": "platform-team"}, {"key": "review-cycle", "value": "quarterly"}]
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-repository-metadata
+    description: List source repository metadata
+    operationId: getRepositoryMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-repository-metadata-key
+    description: Get source repository metadata by key
+    operationId: getRepositoryMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    - name: key
+      in: path
+      value: $steps.create-repository-metadata.outputs.first_key
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'restricted'
+  - stepId: update-repository-metadata-key
+    description: Update source repository metadata by key
+    operationId: updateRepositoryMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    - name: key
+      in: path
+      value: $steps.create-repository-metadata.outputs.first_key
+    requestBody:
+      contentType: application/json
+      payload: {"value": "confidential"}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-repository-metadata
+    description: Bulk upsert source repository metadata
+    operationId: bulkUpsertRepositoryMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    requestBody:
+      contentType: application/json
+      payload: [{"key": "owner", "value": "security-team"}, {"key": "ticket", "value": "SEC-3001"}]
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-repository-metadata
+    description: Bulk replace source repository metadata
+    operationId: bulkReplaceRepositoryMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    requestBody:
+      contentType: application/json
+      payload: [{"key": "ticket", "value": "SEC-3001"}, {"key": "scratch", "value": "temporary"}]
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-repository-metadata-key
+    description: Delete source repository metadata by key
+    operationId: deleteRepositoryMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-repository-metadata-key
+    description: Get source repository metadata by key (deleted, expect not found)
+    operationId: getRepositoryMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: read-repository-audit-trail
+    description: List audit trail for a source repository (waits for the debounced entries)
+    operationId: getRepositoryAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+    onFailure:
+    - name: wait-for-audit-flush
+      type: retry
+      retryAfter: 11
+      retryLimit: 3
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.threat_model_id
+    repository_id: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
+- workflowId: J6-reviewer-edits-and-restores-notes
+  summary: Security reviewer reviews, adds, and edits the threat model (note lifecycle, create, list, replace, delete, restore)
+  description: "The reviewer adds a second note, lists the notes, replaces the first with a PUT, then deletes the second, confirms it is gone (404), and restores it. Outcome: both notes exist and the restored note keeps its content. This workflow covers the J6 note sub-flow."
+  dependsOn:
+  - J6-reviewer-adds-assets-documents-repositories-notes
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-second-note
+    description: Create a second note
+    operationId: createThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload: {"name": "Follow-up actions", "content": "Open questions for the owners."}
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      second_id: $response.body#/id
+  - stepId: list-notes
+    description: List notes in a threat model
+    operationId: getThreatModelNotes
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 2
+  - stepId: read-note
+    description: Get a specific note
+    operationId: getThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: replace-note
+    description: Replace a note
+    operationId: updateThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload: {"name": "Review summary", "content": "Final findings and recommendations.", "description": "Reviewer summary"}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-note
+    description: Delete a note
+    operationId: deleteThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $steps.create-second-note.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-note
+    description: Get a specific note (deleted, expect not found)
+    operationId: getThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $steps.create-second-note.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: restore-note
+    description: Restore a soft-deleted note
+    operationId: restoreNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $steps.create-second-note.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-restored-note
+    description: Get a specific note (restored)
+    operationId: getThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $steps.create-second-note.outputs.second_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Follow-up actions'
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
+    note_id: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.note_id
+- workflowId: J6-reviewer-manages-note-metadata-and-audit
+  summary: Security reviewer reviews, adds, and edits the threat model (note metadata lifecycle and audit trail)
+  description: "The reviewer tags the first note with metadata: create one entry, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key and confirm it is gone (404), then reads the note audit trail. Outcome: the note carries the replaced metadata and its history is visible (REST audit entries are debounced server-side, so the audit step retries until an entry exists). This workflow covers the J6 note metadata and audit sub-flow."
+  dependsOn:
+  - J6-reviewer-edits-and-restores-notes
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-note-metadata
+    description: Create note metadata
+    operationId: createNoteMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload: {"key": "classification", "value": "restricted"}
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_key: $response.body#/key
+  - stepId: bulk-create-note-metadata
+    description: Bulk create note metadata
+    operationId: bulkCreateNoteMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload: [{"key": "owner", "value": "platform-team"}, {"key": "review-cycle", "value": "quarterly"}]
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-note-metadata
+    description: List note metadata
+    operationId: getNoteMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-note-metadata-key
+    description: Get note metadata by key
+    operationId: getNoteMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    - name: key
+      in: path
+      value: $steps.create-note-metadata.outputs.first_key
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/value == 'restricted'
+  - stepId: update-note-metadata-key
+    description: Update note metadata by key
+    operationId: updateNoteMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    - name: key
+      in: path
+      value: $steps.create-note-metadata.outputs.first_key
+    requestBody:
+      contentType: application/json
+      payload: {"value": "confidential"}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-note-metadata
+    description: Bulk upsert note metadata
+    operationId: bulkUpsertNoteMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload: [{"key": "owner", "value": "security-team"}, {"key": "ticket", "value": "SEC-3001"}]
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-note-metadata
+    description: Bulk replace note metadata
+    operationId: bulkReplaceNoteMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    requestBody:
+      contentType: application/json
+      payload: [{"key": "ticket", "value": "SEC-3001"}, {"key": "scratch", "value": "temporary"}]
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-note-metadata-key
+    description: Delete note metadata by key
+    operationId: deleteNoteMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-note-metadata-key
+    description: Get note metadata by key (deleted, expect not found)
+    operationId: getNoteMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    - name: key
+      in: path
+      value: scratch
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: read-note-audit-trail
+    description: List audit trail for a note (waits for the debounced entries)
+    operationId: getNoteAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/total >= 1
+    onFailure:
+    - name: wait-for-audit-flush
+      type: retry
+      retryAfter: 11
+      retryLimit: 3
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-edits-and-restores-notes.outputs.threat_model_id
+    note_id: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
 - workflowId: J6-threat-model-failure-paths
   summary: Security reviewer reviews, adds, and edits the threat model (failure paths)
   description: Negative paths for journey J6 (Security reviewer reviews, adds, and edits the threat model), from
@@ -4907,6 +5638,84 @@ workflows:
     - name: document_id
       in: path
       value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: restore-unknown-repository
+    description: Restore a source repository that does not exist.
+    operationId: restoreRepository
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: repository_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: restore-unknown-note
+    description: Restore a note that does not exist.
+    operationId: restoreNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: read-unknown-note
+    description: Get a note that does not exist.
+    operationId: getThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: bulk-create-repositories-missing-uri
+    description: Bulk create source repositories with no uri.
+    operationId: bulkCreateThreatModelRepositories
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload: [{"name": "Repository without a uri"}]
+    successCriteria:
+    - condition: $statusCode == 400
+  - stepId: replace-unknown-note
+    description: Replace a note that does not exist.
+    operationId: updateThreatModelNote
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: note_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    requestBody:
+      contentType: application/json
+      payload: {"name": "Ghost note", "content": "No such note."}
     successCriteria:
     - condition: $statusCode == 404
 - workflowId: J12-service-token-failure-paths
