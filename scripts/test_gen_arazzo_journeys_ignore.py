@@ -34,8 +34,10 @@ def test_relative_paths_from_other_cwd(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "$.workflows[0].steps[0].parameters[0].name" in (
-        tmp_path / "out.yaml"
-    ).read_text()
+    assert (
+        "$.workflows[0].steps[0].parameters[0].name"
+        in (tmp_path / "out.yaml").read_text()
+    )

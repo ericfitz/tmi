@@ -3,8 +3,11 @@ info:
   title: TMI user journeys
   version: 3.0.4
   summary: Representative end-to-end API paths for the confirmed TMI user journeys
-  description: One workflow per confirmed journey (J6 is split into three sub-flows). Bearer tokens are runtime
-    inputs named <role>_token; obtain them with the J1 sign-in flow or the client-credentials grant (J12).
+  description: Main workflows per confirmed journey, plus sub-flow and failure-path workflows that together (with
+    tmi-additional-journeys.arazzo.yaml and api-schema/arazzo-coverage-exempt.yaml) cover every operation. Bearer
+    tokens are runtime inputs named <role>_token; obtain them with the J1 sign-in flow or the client-credentials grant
+    (J12). GET handlers do not yet emit the ETag the spec declares (#1317), so If-Match values chained from a GET ETag
+    are empty until that is fixed.
 sourceDescriptions:
 - name: tmi
   url: ./tmi-openapi.json
@@ -4405,7 +4408,7 @@ workflows:
   summary: Requester completes and submits a survey response (failure paths)
   description: Negative paths for journey J3 (Requester completes and submits a survey response), from requirements
     R14, R15, R16, R33. Each step asserts the documented 4xx status (and the error code where the requirement names
-    one). No negative call changes state.
+    one). No negative call changes state. The 428 step requires server.require_if_match=true (default false).
   dependsOn:
   - J3-requester-submits-survey-response
   inputs:
@@ -5900,7 +5903,7 @@ workflows:
     asset_id: $workflows.J6-reviewer-edits-and-restores-assets.outputs.asset_id
 - workflowId: J6-reviewer-edits-and-restores-documents
   summary: Security reviewer reviews, adds, and edits the threat model (document lifecycle, bulk create, replace, patch, bulk upsert, delete, restore)
-  description: 'The reviewer bulk creates two documents, lists them, replaces the first with a conditional PUT, patches it, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both documents exist and the restored document keeps its content. This workflow covers the J6 document sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317).'
+  description: 'The reviewer bulk creates two documents, lists them, replaces the first with a conditional PUT, patches it, bulk upserts both, then deletes the second, confirms it is gone (404), and restores it. Outcome: both documents exist and the restored document keeps its content. This workflow covers the J6 document sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317). The bulk upsert step asserts the spec-declared 201 although the handler currently returns 200 (issue #1316).'
   dependsOn:
   - J6-reviewer-adds-assets-documents-repositories-notes
   inputs:
@@ -7441,7 +7444,6 @@ workflows:
     requestBody:
       contentType: application/json
       payload:
-        key: classification
         value: confidential
     successCriteria:
     - condition: $statusCode == 200
@@ -8063,8 +8065,6 @@ workflows:
     protected resource metadata, and finally the signing keys at the jwks_uri the OIDC document advertises. None of
     these calls takes an Authorization header. Outcome: the client knows the issuer, endpoints and signing keys; every
     metadata document names the same issuer and jwks_uri. This workflow covers the J1 discovery sub-flow.'
-  dependsOn:
-  - J1-sign-in-session-and-identity
   inputs:
     type: object
     properties: {}
@@ -8124,8 +8124,6 @@ workflows:
     metadata (404). Outcome: the client can present SAML sign-in options. Requires SAML to be enabled with at least
     one provider. This workflow covers the J1 SAML discovery sub-flow; SAML login and ACS are exercised interactively
     and are outside Arazzo.'
-  dependsOn:
-  - J1-sign-in-session-and-identity
   inputs:
     type: object
     properties: {}
@@ -9135,7 +9133,7 @@ workflows:
     team_id: $steps.create-team.outputs.team_id
 - workflowId: J15-team-metadata
   summary: 'Maintain teams and projects: team metadata (create, bulk create, update, upsert, replace, delete)'
-  description: 'A user creates a team and tags it with metadata: create one key, bulk create two more, list, update a key by name, bulk upsert, bulk replace, then delete a key by its literal name and confirm a second delete returns 404. Finally the team is deleted and confirmed gone. Metadata lists are ordered by key, so every key is addressed by the literal name sent. This workflow covers the J15 team metadata sub-flow.'
+  description: 'A user creates a team and tags it with metadata: create one key, bulk create two more, list, update a key by name, bulk upsert, bulk replace, then delete a key by its literal name and confirm a second delete returns 404. Finally the team is deleted and confirmed gone. Metadata lists are ordered by key, so every key is addressed by the literal name sent. The bulk upsert body is an array of key/value entries, which is what the handler binds, although the spec declares a BulkPatchRequest body for this operation (issue #1318). This workflow covers the J15 team metadata sub-flow.'
   dependsOn:
   - J15-maintain-teams-and-projects
   inputs:
@@ -9325,7 +9323,7 @@ workflows:
     team_id: $steps.create-team.outputs.team_id
 - workflowId: J15-project-edit-and-retire
   summary: 'Maintain teams and projects: project lifecycle (create, read, replace, delete)'
-  description: 'A user creates a team and a project under it, reads the project, replaces it with a conditional PUT, then deletes the project and confirms it is gone (404), and removes the team. Outcome: neither project nor team remains. This workflow covers the J15 project lifecycle sub-flow. The first If-Match comes from the GET ETag header, which the server does not yet emit (issue #1317).'
+  description: 'A user creates a team and a project under it, reads the project, replaces it with a conditional PUT, then deletes the project and confirms it is gone (404), and removes the team. Outcome: neither project nor team remains. This workflow covers the J15 project lifecycle sub-flow. The If-Match comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   dependsOn:
   - J15-maintain-teams-and-projects
   inputs:
@@ -9658,7 +9656,7 @@ workflows:
     project_id: $steps.create-project.outputs.project_id
 - workflowId: J15-project-metadata
   summary: 'Maintain teams and projects: project metadata (create, bulk create, update, upsert, replace, delete)'
-  description: 'A user creates a team and a project, tags the project with metadata: create one key, bulk create two more, list, update a key by name, bulk upsert, bulk replace, then delete a key by its literal name and confirm a second delete returns 404. The project and team are then deleted and confirmed gone. Metadata lists are ordered by key, so every key is addressed by the literal name sent. The bulk upsert body is an array of key/value entries, which is what the server reads, although the spec declares a patch-request body for this operation. This workflow covers the J15 project metadata sub-flow.'
+  description: 'A user creates a team and a project, tags the project with metadata: create one key, bulk create two more, list, update a key by name, bulk upsert, bulk replace, then delete a key by its literal name and confirm a second delete returns 404. The project and team are then deleted and confirmed gone. Metadata lists are ordered by key, so every key is addressed by the literal name sent. The bulk upsert body is an array of key/value entries, which is what the server reads, although the spec declares a BulkPatchRequest body for this operation (issue #1318). This workflow covers the J15 project metadata sub-flow.'
   dependsOn:
   - J15-maintain-teams-and-projects
   inputs:
