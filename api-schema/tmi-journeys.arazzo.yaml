@@ -2644,8 +2644,8 @@ workflows:
     successCriteria:
     - condition: $statusCode == 400
   - stepId: link-confirm-identity-already-bound
-    description: R11 documents error identity_already_bound, which is not in the spec's Error.error enum, so only
-      the status is asserted.
+    description: R11 rejects an identity already bound to a TMI account with 409 conflict and details.code
+      identity_already_bound (#1302).
     operationId: confirmIdentityLink
     parameters:
     - name: Authorization
@@ -2657,6 +2657,7 @@ workflows:
         token: $inputs.bound_link_token
     successCriteria:
     - condition: $statusCode == 409
+    - condition: $response.body#/details/code == 'identity_already_bound'
   - stepId: link-pending-seen-by-other-user
     description: Get pending identity link details
     operationId: getPendingIdentityLink
