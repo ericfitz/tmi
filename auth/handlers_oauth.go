@@ -23,9 +23,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 			slogging.Get().WithContext(c).Debug("No idp parameter provided, defaulting to provider: %s", defaultProviderID)
 			providerID = defaultProviderID
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "Missing required parameter: idp",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "Missing required parameter: idp",
 			})
 			return
 		}
@@ -36,14 +36,14 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	if err != nil {
 		// Return 404 for unavailable providers (like test provider in production)
 		if strings.Contains(err.Error(), "not available in production") {
-			c.JSON(http.StatusNotFound, gin.H{
-				"error":             string(errcode.NotFound),
-				"error_description": "Provider not available",
+			c.JSON(http.StatusNotFound, errcode.Body{
+				Error:            errcode.NotFound,
+				ErrorDescription: "Provider not available",
 			})
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidProvider),
-				"error_description": err.Error(),
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidProvider,
+				ErrorDescription: err.Error(),
 			})
 		}
 		return
@@ -52,9 +52,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	// Validate scope parameter according to OpenID Connect specification
 	scope := c.Query("scope")
 	if err := h.validateOAuthScope(scope); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidScope),
-			"error_description": err.Error(),
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidScope,
+			ErrorDescription: err.Error(),
 		})
 		return
 	}
@@ -66,9 +66,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 		responseType = oauthResponseTypeCode // Default to authorization code flow
 	}
 	if responseType != oauthResponseTypeCode {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.UnsupportedResponseType),
-			"error_description": "Only authorization code flow (response_type=code) is supported with PKCE",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.UnsupportedResponseType,
+			ErrorDescription: "Only authorization code flow (response_type=code) is supported with PKCE",
 		})
 		return
 	}
@@ -81,9 +81,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 		allow := NewClientCallbackAllowList(h.clientCallbackAllowList(c.Request.Context()))
 		if !allow.Allowed(clientCallback) {
 			slogging.Get().WithContext(c).Warn("Rejected /oauth2/authorize: client_callback %q is not in the allowlist", clientCallback)
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "client_callback is not in the allowlist",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "client_callback is not in the allowlist",
 			})
 			return
 		}
@@ -101,9 +101,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 
 	// Validate PKCE parameters
 	if codeChallenge == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "code_challenge parameter is required for PKCE",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "code_challenge parameter is required for PKCE",
 		})
 		return
 	}
@@ -113,18 +113,18 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	}
 
 	if codeChallengeMethod != pkceMethodS256 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Only S256 code_challenge_method is supported",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Only S256 code_challenge_method is supported",
 		})
 		return
 	}
 
 	// Validate code_challenge format
 	if err := ValidateCodeChallengeFormat(codeChallenge); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": fmt.Sprintf("Invalid code_challenge format: %v", err),
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: fmt.Sprintf("Invalid code_challenge format: %v", err),
 		})
 		return
 	}
@@ -137,9 +137,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 		state, err = generateRandomState()
 		if err != nil {
 			slogging.Get().WithContext(c).Error("Failed to generate OAuth state parameter: %v", err)
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":             string(errcode.ServerError),
-				"error_description": "Failed to generate state parameter",
+			c.JSON(http.StatusInternalServerError, errcode.Body{
+				Error:            errcode.ServerError,
+				ErrorDescription: "Failed to generate state parameter",
 			})
 			return
 		}
@@ -164,9 +164,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	stateJSON, err := json.Marshal(stateData)
 	if err != nil {
 		slogging.Get().WithContext(c).Error("Failed to marshal OAuth state data for provider %s: %v", providerID, err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":             string(errcode.ServerError),
-			"error_description": "Failed to encode state data",
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Failed to encode state data",
 		})
 		return
 	}
@@ -174,9 +174,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	// Check if service is available (for testing purposes)
 	if h.service == nil {
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error":             string(errcode.TemporarilyUnavailable),
-			"error_description": "OAuth service temporarily unavailable",
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.TemporarilyUnavailable,
+			ErrorDescription: "OAuth service temporarily unavailable",
 		})
 		return
 	}
@@ -185,9 +185,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	if err != nil {
 		slogging.Get().WithContext(c).Error("Failed to store OAuth state in Redis (key: %s, provider: %s): %v", stateKey, providerID, err)
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error":             string(errcode.TemporarilyUnavailable),
-			"error_description": "State storage temporarily unavailable - please retry",
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.TemporarilyUnavailable,
+			ErrorDescription: "State storage temporarily unavailable - please retry",
 		})
 		return
 	}
@@ -197,9 +197,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 	if err != nil {
 		slogging.Get().WithContext(c).Error("Failed to store PKCE challenge for state %s: %v", state, err)
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error":             string(errcode.TemporarilyUnavailable),
-			"error_description": "PKCE storage temporarily unavailable - please retry",
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.TemporarilyUnavailable,
+			ErrorDescription: "PKCE storage temporarily unavailable - please retry",
 		})
 		return
 	}
@@ -224,9 +224,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 		if err != nil {
 			slogging.Get().WithContext(c).Error("Failed to retrieve PKCE challenge for state %s: %v", state, err)
 			c.Header("Retry-After", "30")
-			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"error":             string(errcode.TemporarilyUnavailable),
-				"error_description": "PKCE storage temporarily unavailable - please retry",
+			c.JSON(http.StatusServiceUnavailable, errcode.Body{
+				Error:            errcode.TemporarilyUnavailable,
+				ErrorDescription: "PKCE storage temporarily unavailable - please retry",
 			})
 			return
 		}
@@ -241,9 +241,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 		if err != nil {
 			slogging.Get().WithContext(c).Error("Failed to marshal PKCE data for code: %v", err)
 			// This is a true internal error - JSON marshaling of our own data failed
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":             string(errcode.ServerError),
-				"error_description": "Internal error processing PKCE data",
+			c.JSON(http.StatusInternalServerError, errcode.Body{
+				Error:            errcode.ServerError,
+				ErrorDescription: "Internal error processing PKCE data",
 			})
 			return
 		}
@@ -252,9 +252,9 @@ func (h *Handlers) Authorize(c *gin.Context) {
 		if err != nil {
 			slogging.Get().WithContext(c).Error("Failed to store PKCE challenge for code %s: %v", authCode, err)
 			c.Header("Retry-After", "30")
-			c.JSON(http.StatusServiceUnavailable, gin.H{
-				"error":             string(errcode.TemporarilyUnavailable),
-				"error_description": "PKCE storage temporarily unavailable - please retry",
+			c.JSON(http.StatusServiceUnavailable, errcode.Body{
+				Error:            errcode.TemporarilyUnavailable,
+				ErrorDescription: "PKCE storage temporarily unavailable - please retry",
 			})
 			return
 		}
@@ -323,7 +323,10 @@ func (h *Handlers) Callback(c *gin.Context) {
 		}
 		// Non-step-up, non-identity-link upstream error.
 		upCode, upDesc := upstreamErrorBody(upErr)
-		c.JSON(http.StatusBadRequest, gin.H{"error": string(upCode), "error_description": upDesc})
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            upCode,
+			ErrorDescription: upDesc,
+		})
 		return
 	}
 
@@ -331,9 +334,9 @@ func (h *Handlers) Callback(c *gin.Context) {
 	state := c.Query("state")
 
 	if code == "" || state == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Missing code or state parameter",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Missing code or state parameter",
 		})
 		return
 	}
@@ -341,9 +344,9 @@ func (h *Handlers) Callback(c *gin.Context) {
 	// Parse and validate state
 	stateData, err := h.parseCallbackState(c, state)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Invalid state parameter",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Invalid state parameter",
 		})
 		return
 	}
@@ -412,9 +415,9 @@ func (h *Handlers) processOAuthCallback(c *gin.Context, code string, stateData *
 
 	// Require client callback URL
 	if stateData.ClientCallback == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "client_callback URL is required",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "client_callback URL is required",
 		})
 		return fmt.Errorf("missing client_callback")
 	}

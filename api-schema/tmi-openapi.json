@@ -71117,7 +71117,7 @@
             }
           },
           "409": {
-            "description": "Conflict - the identity is already bound to a TMI account (error_code: identity_already_bound)",
+            "description": "Conflict - the identity is already bound to a TMI account (details.code: identity_already_bound)",
             "content": {
               "application/json": {
                 "schema": {

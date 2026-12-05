@@ -159,6 +159,7 @@ const (
 	DetailTokenRefreshFailed                Code = "token_refresh_failed"
 	DetailTransientFailure                  Code = "transient_failure"
 	DetailGrantFailed                       Code = "grant_failed"
+	DetailIdentityAlreadyBound              Code = "identity_already_bound"
 )
 
 // transportCodes are emitted by route-agnostic middleware before dispatch, so
@@ -229,6 +230,7 @@ var detailCodes = []Code{
 	DetailTokenRefreshFailed,
 	DetailTransientFailure,
 	DetailGrantFailed,
+	DetailIdentityAlreadyBound,
 }
 
 var (

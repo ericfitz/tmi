@@ -11,7 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// emptySubjectError returns the gin.H body to send when claim extraction
+// emptySubjectError returns the errcode.Body to send when claim extraction
 // yields an empty user_id, and the matching log message for operators.
 // Returned separately from the handler so the diagnostic format can be
 // unit-tested without building a full handler stack.
@@ -20,10 +20,10 @@ import (
 // path (from DefaultClaimMappings) rather than hardcoding "sub" (#294). If
 // a future change introduces per-classification defaults or alters the OIDC
 // default, the log stays accurate without a follow-up edit.
-func emptySubjectError(providerID, email string) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.ProviderResponseInvalid),
-		"error_description": "Authentication provider returned incomplete profile data. Please contact the administrator.",
+func emptySubjectError(providerID, email string) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.ProviderResponseInvalid,
+		ErrorDescription: "Authentication provider returned incomplete profile data. Please contact the administrator.",
 	}
 	defaultSubjectPath := DefaultClaimMappings["subject_claim"]
 	msg := fmt.Sprintf(
@@ -43,10 +43,10 @@ func emptySubjectError(providerID, email string) (gin.H, string) {
 // codeExchangeError covers the default-path failure when exchanging an
 // authorization code for tokens (after the caller has handled known
 // client-error patterns separately).
-func codeExchangeError(providerID, codePrefix string, err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.ServerError),
-		"error_description": "Could not complete authorization code exchange. Please retry or contact the administrator.",
+func codeExchangeError(providerID, codePrefix string, err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.ServerError,
+		ErrorDescription: "Could not complete authorization code exchange. Please retry or contact the administrator.",
 	}
 	msg := fmt.Sprintf("Failed to exchange authorization code for tokens in callback (provider: %s, code prefix: %.10s...): %v", providerID, codePrefix, err)
 	return body, msg
@@ -55,10 +55,10 @@ func codeExchangeError(providerID, codePrefix string, err error) (gin.H, string)
 // userInfoFetchError covers the case where calling the provider's userinfo
 // endpoint itself returned an error (transport, 5xx, malformed body, etc.).
 // This is the path called out in issue #295.
-func userInfoFetchError(providerID string, err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.ProviderUnreachable),
-		"error_description": "Could not retrieve user information from the authentication provider. Please retry or contact the administrator.",
+func userInfoFetchError(providerID string, err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.ProviderUnreachable,
+		ErrorDescription: "Could not retrieve user information from the authentication provider. Please retry or contact the administrator.",
 	}
 	msg := fmt.Sprintf("Failed to get user info from OAuth provider (provider: %s): %v", providerID, err)
 	return body, msg
@@ -67,10 +67,10 @@ func userInfoFetchError(providerID string, err error) (gin.H, string) {
 // userPersistError covers find-or-create-user failures after the match-type
 // branches (cross-provider conflict, unverified email) have already returned.
 // What's left is a database/repository fault.
-func userPersistError(providerID string, err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.ServerError),
-		"error_description": "Could not complete user account setup. Please retry or contact the administrator.",
+func userPersistError(providerID string, err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.ServerError,
+		ErrorDescription: "Could not complete user account setup. Please retry or contact the administrator.",
 	}
 	msg := fmt.Sprintf("Failed to find or create user (provider: %s): %v", providerID, err)
 	return body, msg
@@ -80,10 +80,10 @@ func userPersistError(providerID string, err error) (gin.H, string) {
 // cause is a transient database condition (connection kill, deadlock,
 // serialization failure). Mapped to 503 + Retry-After so clients retry (#721);
 // the OpenAPI ServiceUnavailable component already documents this response.
-func userPersistUnavailableError(providerID string, err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.TemporarilyUnavailable),
-		"error_description": "Storage service temporarily unavailable - please retry",
+func userPersistUnavailableError(providerID string, err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.TemporarilyUnavailable,
+		ErrorDescription: "Storage service temporarily unavailable - please retry",
 	}
 	msg := fmt.Sprintf("Transient database error during user find-or-create (provider: %s): %v", providerID, err)
 	return body, msg
@@ -95,14 +95,14 @@ func userPersistUnavailableError(providerID string, err error) (gin.H, string) {
 func respondUserPersistError(c *gin.Context, providerID string, err error) {
 	switch {
 	case errors.Is(err, errCrossProviderConflict):
-		c.JSON(http.StatusConflict, gin.H{
-			"error":             string(errcode.AccountConflict),
-			"error_description": "This email is already linked to a different sign-in method.",
+		c.JSON(http.StatusConflict, errcode.Body{
+			Error:            errcode.AccountConflict,
+			ErrorDescription: "This email is already linked to a different sign-in method.",
 		})
 	case errors.Is(err, errUnverifiedEmailMatch):
-		c.JSON(http.StatusForbidden, gin.H{
-			"error":             string(errcode.EmailNotVerified),
-			"error_description": "Email address must be verified by your sign-in provider.",
+		c.JSON(http.StatusForbidden, errcode.Body{
+			Error:            errcode.EmailNotVerified,
+			ErrorDescription: "Email address must be verified by your sign-in provider.",
 		})
 	case errors.Is(dberrors.Classify(err), dberrors.ErrTransient):
 		body, msg := userPersistUnavailableError(providerID, err)
@@ -118,20 +118,20 @@ func respondUserPersistError(c *gin.Context, providerID string, err error) {
 
 // tokenIssuanceError covers JWT generation failures after the user record
 // has been resolved.
-func tokenIssuanceError(userEmail string, err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.ServerError),
-		"error_description": "Could not issue authentication tokens. Please retry or contact the administrator.",
+func tokenIssuanceError(userEmail string, err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.ServerError,
+		ErrorDescription: "Could not issue authentication tokens. Please retry or contact the administrator.",
 	}
 	msg := fmt.Sprintf("Failed to generate JWT tokens for user %s: %v", userEmail, err)
 	return body, msg
 }
 
 // codeVerifierFormatError covers PKCE code_verifier validation failures (4xx).
-func codeVerifierFormatError(err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.InvalidRequest),
-		"error_description": "Code verifier format is invalid.",
+func codeVerifierFormatError(err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.InvalidRequest,
+		ErrorDescription: "Code verifier format is invalid.",
 	}
 	msg := fmt.Sprintf("PKCE code_verifier format validation failed: %v", err)
 	return body, msg
@@ -140,10 +140,10 @@ func codeVerifierFormatError(err error) (gin.H, string) {
 // refreshTokenError covers refresh-token failures (4xx). The detailed cause
 // (expired, revoked, malformed) goes to the log; the client gets a single
 // non-disclosing message.
-func refreshTokenError(err error) (gin.H, string) {
-	body := gin.H{
-		"error":             string(errcode.InvalidGrant),
-		"error_description": "The refresh token is invalid or expired.",
+func refreshTokenError(err error) (errcode.Body, string) {
+	body := errcode.Body{
+		Error:            errcode.InvalidGrant,
+		ErrorDescription: "The refresh token is invalid or expired.",
 	}
 	msg := fmt.Sprintf("Failed to refresh token: %v", err)
 	return body, msg

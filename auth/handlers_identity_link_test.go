@@ -644,7 +644,10 @@ func TestConfirmIdentityLink_RaceRecheck409(t *testing.T) {
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.Equal(t, "identity_already_bound", resp["error_code"])
+	assert.Equal(t, "conflict", resp["error"])
+	assert.Equal(t, "This identity is already linked to a TMI account", resp["error_description"])
+	assert.Equal(t, map[string]any{"code": "identity_already_bound"}, resp["details"])
+	assert.NotContains(t, resp, "error_code", "domain codes belong in details.code only (#1302)")
 
 	// Audit: identity_link_rejected should be recorded.
 	require.Len(t, h.auditW.entries, 1)

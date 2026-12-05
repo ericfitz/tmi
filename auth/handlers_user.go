@@ -25,9 +25,9 @@ func (h *Handlers) MeLogout(c *gin.Context) {
 	}
 
 	if tokenStr == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.Unauthorized),
-			"error_description": "Missing or invalid authentication",
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Missing or invalid authentication",
 		})
 		return
 	}
@@ -36,9 +36,9 @@ func (h *Handlers) MeLogout(c *gin.Context) {
 	claims := jwt.MapClaims{}
 	token, err := h.service.GetKeyManager().VerifyToken(tokenStr, claims)
 	if err != nil || !token.Valid {
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.Unauthorized),
-			"error_description": "Invalid token",
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Invalid token",
 		})
 		return
 	}
@@ -46,9 +46,9 @@ func (h *Handlers) MeLogout(c *gin.Context) {
 	// Revoke the token (as access_token)
 	if err := h.revokeTokenInternal(c.Request.Context(), tokenStr, "access_token"); err != nil {
 		logger.Error("Failed to revoke token during logout: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":             string(errcode.ServerError),
-			"error_description": "Failed to revoke token",
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Failed to revoke token",
 		})
 		return
 	}
@@ -164,8 +164,8 @@ func (h *Handlers) Me(c *gin.Context) {
 
 	// User not found in context - not authenticated
 	setWWWAuthenticateHeader(c, "invalid_token", "User not authenticated")
-	c.JSON(http.StatusUnauthorized, gin.H{
-		"error":             string(errcode.Unauthorized),
-		"error_description": "User not authenticated",
+	c.JSON(http.StatusUnauthorized, errcode.Body{
+		Error:            errcode.Unauthorized,
+		ErrorDescription: "User not authenticated",
 	})
 }
