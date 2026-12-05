@@ -2964,6 +2964,836 @@ workflows:
     successCriteria:
     - condition: $statusCode == 200
     - condition: $response.body#/total == 0
+- workflowId: J6-reviewer-creates-model-and-restores-deleted
+  summary: Security reviewer reviews, adds, and edits the threat model (direct creation, replace, delete and restore)
+  description: 'The reviewer creates a threat model directly (POST /threat_models, the alternate entry point), replaces its content with a conditional PUT, then deletes it, confirms it is gone (404), and restores it. Outcome: the restored model is readable again with its edited content. This workflow covers the J6 threat model lifecycle sub-flow.'
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-threat-model
+    description: Create a threat model
+    operationId: createThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Payment service review
+        description: Direct-entry threat model
+        threat_model_framework: STRIDE
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      threat_model_id: $response.body#/id
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: replace-threat-model
+    description: Replace a threat model
+    operationId: updateThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Payment service review (reviewed)
+        description: Reviewed system description
+        threat_model_framework: STRIDE
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-threat-model
+    description: Delete a threat model
+    operationId: deleteThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-threat-model
+    description: Retrieve a threat model (deleted, expect not found)
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: restore-threat-model
+    description: Restore a soft-deleted threat model
+    operationId: restoreThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-restored-threat-model
+    description: Retrieve a threat model (restored)
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $steps.create-threat-model.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Payment service review (reviewed)'
+  outputs:
+    threat_model_id: $steps.create-threat-model.outputs.threat_model_id
+- workflowId: J6-reviewer-rolls-back-threat-model-edit
+  summary: Security reviewer reviews, adds, and edits the threat model (roll back an edit from the audit trail)
+  description: 'The reviewer replaces a threat model, patches its description, then finds the replace entry in the audit trail (change_type=updated), inspects it, and rolls the model back to that version, undoing the later patch. Outcome: the model is back to its state after the replace, and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow.'
+  dependsOn:
+  - J6-reviewer-creates-model-and-restores-deleted
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: read-threat-model
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: replace-threat-model
+    description: Replace a threat model
+    operationId: updateThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Payment service review (v2)
+        description: Version two description
+        threat_model_framework: STRIDE
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-after-replace
+    description: Retrieve a threat model
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: patch-description
+    description: Partially update a threat model
+    operationId: patchThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-after-replace.outputs.etag
+    requestBody:
+      contentType: application/json-patch+json
+      payload:
+      - op: replace
+        path: /description
+        value: Description to be rolled back
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: find-replace-entry
+    description: List audit trail for a threat model and all sub-objects
+    operationId: getThreatModelAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: object_type
+      in: query
+      value: threat_model
+    - name: change_type
+      in: query
+      value: updated
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      entry_id: $response.body#/audit_entries/0/id
+  - stepId: read-audit-entry
+    description: Get a single audit trail entry
+    operationId: getAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: entry_id
+      in: path
+      value: $steps.find-replace-entry.outputs.entry_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: rollback-to-replace
+    description: Roll back to an audit entry version
+    operationId: rollbackToVersion
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: entry_id
+      in: path
+      value: $steps.find-replace-entry.outputs.entry_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-rolled-back
+    description: Retrieve a threat model (rolled back)
+    operationId: getThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/description == 'Version two description'
+- workflowId: J6-reviewer-manages-threat-model-metadata
+  summary: Security reviewer reviews, adds, and edits the threat model (threat model metadata lifecycle)
+  description: 'The reviewer tags the threat model with metadata: bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key, and confirm the deleted key is gone (404). Outcome: only the replaced keys remain. This workflow covers the J6 threat model metadata sub-flow.'
+  dependsOn:
+  - J6-reviewer-creates-model-and-restores-deleted
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: bulk-create-metadata
+    description: Bulk create threat model metadata
+    operationId: bulkCreateThreatModelMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: owner-team
+        value: payments
+      - key: data-class
+        value: confidential
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_key: $response.body#/0/key
+  - stepId: list-metadata
+    description: List threat model metadata
+    operationId: getThreatModelMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-metadata-key
+    description: Get threat model metadata by key
+    operationId: getThreatModelMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: key
+      in: path
+      value: $steps.bulk-create-metadata.outputs.first_key
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: update-metadata-key
+    description: Update threat model metadata by key
+    operationId: updateThreatModelMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: key
+      in: path
+      value: $steps.bulk-create-metadata.outputs.first_key
+    requestBody:
+      contentType: application/json
+      payload:
+        value: payments-platform
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-metadata
+    description: Bulk upsert threat model metadata
+    operationId: bulkUpsertThreatModelMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: data-class
+        value: restricted
+      - key: review-ticket
+        value: SEC-1042
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-metadata
+    description: Bulk replace threat model metadata
+    operationId: bulkReplaceThreatModelMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: review-ticket
+        value: SEC-1042
+      - key: scratch-note
+        value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      scratch_key: $response.body#/1/key
+  - stepId: delete-metadata-key
+    description: Delete threat model metadata by key
+    operationId: deleteThreatModelMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: key
+      in: path
+      value: $steps.bulk-replace-metadata.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-metadata-key
+    description: Get threat model metadata by key (deleted, expect not found)
+    operationId: getThreatModelMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: key
+      in: path
+      value: $steps.bulk-replace-metadata.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 404
+- workflowId: J6-reviewer-edits-and-restores-threats
+  summary: Security reviewer reviews, adds, and edits the threat model (replace, bulk update, delete and restore threats)
+  description: 'The reviewer creates a threat, replaces it with a conditional PUT, bulk creates two more threats, bulk updates them, bulk deletes them, then deletes the first threat, confirms it is gone (404), and restores it. Outcome: the first threat is back with its replaced content. This workflow covers the J6 threat sub-flow.'
+  dependsOn:
+  - J6-reviewer-creates-model-and-restores-deleted
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-threat
+    description: Create a new threat
+    operationId: createThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Session fixation
+        threat_type:
+        - Spoofing
+        severity: Medium
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      threat_id: $response.body#/id
+  - stepId: read-threat
+    description: Get a specific threat
+    operationId: getThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      etag: $response.header.ETag
+  - stepId: replace-threat
+    description: Replace a threat
+    operationId: updateThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Session fixation
+        description: Attacker plants a known session id
+        threat_type:
+        - Spoofing
+        severity: High
+        mitigation: Rotate the session id on login
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-create-threats
+    description: Bulk create threats
+    operationId: bulkCreateThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - name: Open redirect
+        threat_type:
+        - Spoofing
+        severity: Low
+      - name: Verbose errors
+        threat_type:
+        - Information disclosure
+        severity: Low
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_id: $response.body#/0/id
+      second_id: $response.body#/1/id
+  - stepId: bulk-update-threats
+    description: Bulk update threats
+    operationId: bulkUpdateThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - id: $steps.bulk-create-threats.outputs.first_id
+        name: Open redirect
+        threat_type:
+        - Spoofing
+        severity: Medium
+      - id: $steps.bulk-create-threats.outputs.second_id
+        name: Verbose errors
+        threat_type:
+        - Information disclosure
+        severity: Medium
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-delete-threats
+    description: Delete multiple threats
+    operationId: bulkDeleteThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_ids
+      in: query
+      value: '{$steps.bulk-create-threats.outputs.first_id},{$steps.bulk-create-threats.outputs.second_id}'
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-threat
+    description: Delete a threat
+    operationId: deleteThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-threat
+    description: Get a specific threat (deleted, expect not found)
+    operationId: getThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: restore-threat
+    description: Restore a soft-deleted threat
+    operationId: restoreThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-restored-threat
+    description: Get a specific threat (restored)
+    operationId: getThreatModelThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $steps.create-threat.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/name == 'Session fixation'
+  outputs:
+    threat_model_id: $workflows.J6-reviewer-creates-model-and-restores-deleted.outputs.threat_model_id
+    threat_id: $steps.create-threat.outputs.threat_id
+- workflowId: J6-reviewer-manages-threat-metadata-and-audit
+  summary: Security reviewer reviews, adds, and edits the threat model (threat metadata lifecycle and audit trail)
+  description: 'The reviewer tags the restored threat with metadata: create one entry, bulk create, list, read and update by key, bulk upsert, bulk replace, delete by key and confirm it is gone (404), then reads the threat audit trail. Outcome: the threat carries the replaced metadata and its history, including the delete and restore, is visible. This workflow covers the J6 threat metadata and audit sub-flow.'
+  dependsOn:
+  - J6-reviewer-edits-and-restores-threats
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the assigned security reviewer (obtained out of band through the J1
+          sign-in flow)
+  steps:
+  - stepId: create-threat-metadata
+    description: Create threat metadata
+    operationId: createThreatMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    requestBody:
+      contentType: application/json
+      payload:
+        key: cwe
+        value: CWE-384
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      first_key: $response.body#/key
+  - stepId: bulk-create-threat-metadata
+    description: Bulk create threat metadata
+    operationId: bulkCreateThreatMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: exploitability
+        value: medium
+      - key: owner
+        value: appsec
+    successCriteria:
+    - condition: $statusCode == 201
+  - stepId: list-threat-metadata
+    description: List threat metadata
+    operationId: getThreatMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: read-threat-metadata-key
+    description: Get threat metadata by key
+    operationId: getThreatMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    - name: key
+      in: path
+      value: $steps.create-threat-metadata.outputs.first_key
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: update-threat-metadata-key
+    description: Update threat metadata by key
+    operationId: updateThreatMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    - name: key
+      in: path
+      value: $steps.create-threat-metadata.outputs.first_key
+    requestBody:
+      contentType: application/json
+      payload:
+        value: CWE-384 session fixation
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-upsert-threat-metadata
+    description: Bulk upsert threat metadata
+    operationId: bulkUpsertThreatMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: exploitability
+        value: high
+      - key: ticket
+        value: SEC-2001
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: bulk-replace-threat-metadata
+    description: Bulk replace threat metadata
+    operationId: bulkReplaceThreatMetadata
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    requestBody:
+      contentType: application/json
+      payload:
+      - key: ticket
+        value: SEC-2001
+      - key: scratch
+        value: temporary
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      scratch_key: $response.body#/1/key
+  - stepId: delete-threat-metadata-key
+    description: Delete threat metadata by key
+    operationId: deleteThreatMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    - name: key
+      in: path
+      value: $steps.bulk-replace-threat-metadata.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 204
+  - stepId: read-deleted-threat-metadata-key
+    description: Get threat metadata by key (deleted, expect not found)
+    operationId: getThreatMetadataByKey
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    - name: key
+      in: path
+      value: $steps.bulk-replace-threat-metadata.outputs.scratch_key
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: read-threat-audit-trail
+    description: List audit trail for a threat
+    operationId: getThreatAuditTrail
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: $workflows.J6-reviewer-edits-and-restores-threats.outputs.threat_id
+    - name: limit
+      in: query
+      value: 50
+    successCriteria:
+    - condition: $statusCode == 200
 - workflowId: J6-threat-model-failure-paths
   summary: Security reviewer reviews, adds, and edits the threat model (failure paths)
   description: Negative paths for journey J6 (Security reviewer reviews, adds, and edits the threat model), from
@@ -3096,6 +3926,116 @@ workflows:
     successCriteria:
     - condition: $statusCode == 409
     - condition: $response.body#/error == 'version_mismatch'
+  - stepId: put-without-if-match
+    description: Replace a threat model without the precondition header (R37).
+    operationId: updateThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        name: no precondition
+    successCriteria:
+    - condition: $statusCode == 428
+    - condition: $response.body#/error == 'if_match_required'
+  - stepId: put-missing-name
+    description: Replace a threat model with a body missing the required name.
+    operationId: updateThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: If-Match
+      in: header
+      value: $steps.read-threat-model.outputs.etag
+    requestBody:
+      contentType: application/json
+      payload:
+        description: no name
+    successCriteria:
+    - condition: $statusCode == 400
+  - stepId: create-unknown-framework
+    description: Create a threat model with an unknown framework.
+    operationId: createThreatModel
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        name: Invalid framework model
+        threat_model_framework: NOT_A_FRAMEWORK
+    successCriteria:
+    - condition: $statusCode == 400
+  - stepId: audit-entry-unknown
+    description: Get an audit entry that does not exist.
+    operationId: getAuditEntry
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: entry_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: rollback-unknown-entry
+    description: Roll back to an audit entry that does not exist.
+    operationId: rollbackToVersion
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: entry_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: bulk-delete-malformed-ids
+    description: Bulk delete threats with a malformed id list.
+    operationId: bulkDeleteThreatModelThreats
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: threat_ids
+      in: query
+      value: not-a-uuid
+    successCriteria:
+    - condition: $statusCode == 400
+  - stepId: restore-unknown-threat
+    description: Restore a threat that does not exist.
+    operationId: restoreThreat
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
+    - name: threat_id
+      in: path
+      value: 00000000-0000-0000-0000-000000000000
+    successCriteria:
+    - condition: $statusCode == 404
 - workflowId: J12-service-token-failure-paths
   summary: Provision automation credentials and obtain a token (failure paths)
   description: Negative paths for journey J12 (Provision automation credentials and obtain a token), from requirements
