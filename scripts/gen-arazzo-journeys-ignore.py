@@ -3,14 +3,15 @@
 # requires-python = ">=3.11"
 # dependencies = ["pyyaml"]
 # ///
-"""Generate the vacuum ignore file for api-schema/tmi-journeys.arazzo.yaml.
+"""Generate the vacuum ignore file for an Arazzo journeys file (default api-schema/tmi-journeys.arazzo.yaml).
 
 Every authenticated step sends `Authorization: Bearer ...` as a header parameter.
 The OpenAPI spec carries auth in the bearerAuth security scheme, not as a declared
 parameter, so vacuum's arazzo-parameter rule flags each one. This script lists the
 exact JSON paths of those Authorization header parameters, and nothing else, so the
 rule stays active for every other parameter. The paths are index-based: rerun this
-script whenever the workflows change (`pnpm run arazzo:lint:journeys` does).
+script whenever the workflows change; scripts/lint-arazzo-journeys.sh fails when an
+ignore file is stale.
 
 Usage: uv run scripts/gen-arazzo-journeys-ignore.py [arazzo.yaml] [out.yaml]
 """
@@ -22,12 +23,12 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ARAZZO = (
-    pathlib.Path(sys.argv[1])
+    pathlib.Path(sys.argv[1]).resolve()
     if len(sys.argv) > 1
     else ROOT / "api-schema" / "tmi-journeys.arazzo.yaml"
 )
 OUT = (
-    pathlib.Path(sys.argv[2])
+    pathlib.Path(sys.argv[2]).resolve()
     if len(sys.argv) > 2
     else ROOT / "api-schema" / "tmi-journeys.arazzo.vacuum-ignore.yaml"
 )
@@ -56,7 +57,8 @@ def main() -> int:
     OUT.write_text(
         header + yaml.safe_dump({"arazzo-parameter": paths}, sort_keys=False)
     )
-    print(f"wrote {OUT.relative_to(ROOT)}: {len(paths)} Authorization header paths")
+    shown = OUT.relative_to(ROOT) if OUT.is_relative_to(ROOT) else OUT
+    print(f"wrote {shown}: {len(paths)} Authorization header paths")
     return 0
 
 

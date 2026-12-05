@@ -6,6 +6,6 @@
   "scripts": {
     "arazzo:scaffold": "redocly generate-arazzo api-schema/tmi-openapi.json --output-file api-schema/arazzo/scaffolds/base-scaffold.arazzo.yaml",
     "arazzo:lint": "spectral lint api-schema/tmi.arazzo.yaml --ruleset arazzo-spectral.yaml",
-    "arazzo:lint:journeys": "uv run scripts/gen-arazzo-journeys-ignore.py && uv run scripts/check-arazzo-journeys.py && vacuum lint -b -d -r arazzo-journeys-spectral.yaml --ignore-file api-schema/tmi-journeys.arazzo.vacuum-ignore.yaml api-schema/tmi-journeys.arazzo.yaml"
+    "arazzo:lint:journeys": "bash scripts/lint-arazzo-journeys.sh"
   }
 }

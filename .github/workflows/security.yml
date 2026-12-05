@@ -126,6 +126,14 @@ jobs:
           sudo install -m 0755 /tmp/vacuum /usr/local/bin/vacuum
           vacuum version
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Lint Arazzo journeys
+        run: |
+          bash scripts/lint-arazzo-journeys.sh
+          uv run --with pytest --with pyyaml pytest scripts/test_check_arazzo_journeys.py -q
+
       - name: Validate OpenAPI specification
         run: |
           # JSON syntax check
