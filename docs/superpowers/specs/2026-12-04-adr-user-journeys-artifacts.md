@@ -48,3 +48,7 @@ Recommendation: retire the scripted file and its generators. Its breadth is sing
 4. **Exempt list.** Seven operations whose success path needs a browser redirect or a live third-party service are exempt from coverage, with reasons, in `api-schema/arazzo-coverage-exempt.yaml`: `handleOAuthCallback`, `contentOAuthCallback`, `initiateSAMLLogin`, `processSAMLResponse`, `processSAMLLogout`, `processSAMLLogoutPost`, `grantMicrosoftFilePermission`.
 5. **Coverage lint.** `scripts/check-arazzo-journeys.py` fails unless the two Arazzo files plus the exempt list cover every spec operation, and on stale or unexplained exempt entries. It runs through `scripts/lint-arazzo-journeys.sh` in `make lint` and in CI, so every new endpoint needs a journey step.
 6. **Retirement.** The scripted `tmi.arazzo.{yaml,json}` and `api-schema/arazzo/scaffolds` are deleted. The generator scripts are kept for historical interest in `scripts/archive/arazzo/` (unmaintained, no Make or npm targets). This replaces #1310's "delete the scripts" criterion.
+
+### Amendment: success-path coverage (human decision, Eric, 2026-12-05; #1310 final review)
+
+An operation counts as covered only if at least one step calls it and asserts a success (2xx or 3xx) status. A step that only asserts a 4xx no longer counts. `confirmIdentityLink` and `getPendingIdentityLink` are added to the exempt list, because their success path needs a real second identity-provider login that a workflow can't drive. The exempt list now has nine operations, and this supersedes the count of seven in decision 4 above.
