@@ -15,7 +15,7 @@ workflows:
   summary: Ask Timmy about a threat model (additional journey A1, depends on J6)
   description: 'A security reviewer opens a Timmy chat session on a threat model, finds it again in the session list,
     reads it back, asks a question, reads the conversation history, refreshes the session''s source snapshot after
-    the threat model changed, and finally deletes the session. Session creation answers with a server-sent event
+    document access changed, and finally deletes the session. Session creation answers with a server-sent event
     stream, so the session id is taken from the session list. Outcome: a transient chat session that is gone after
     deletion.'
   inputs:
@@ -108,7 +108,7 @@ workflows:
     successCriteria:
     - condition: $statusCode == 200
   - stepId: refresh-sources
-    description: Rebuild the session's source snapshot after the threat model changed
+    description: Rebuild the session's source snapshot after document access changed
     operationId: refreshTimmySources
     parameters:
     - name: Authorization

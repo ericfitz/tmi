@@ -21,7 +21,7 @@ Surface coverage: 16 operations covered by 3 journeys.
 - **Depends on:** J6
 - **Entry point:** `POST /threat_models/{threat_model_id}/chat/sessions`
 
-A security reviewer opens a Timmy chat session on a threat model, lists and reads it back, asks a question, reads the conversation history, refreshes the session's source snapshot after the threat model changed, and deletes the session. Messages to a deleted session return 404. Outcome: a transient chat session scoped to one threat model and one user.
+A security reviewer opens a Timmy chat session on a threat model, lists and reads it back, asks a question, reads the conversation history, refreshes the session's source snapshot after document access changed, and deletes the session. Messages to a deleted session return 404. Outcome: a transient chat session scoped to one threat model and one user.
 
 Why it matters: Secondary assistant feature outside the critical set; added for coverage (#1310).
 
@@ -63,7 +63,7 @@ Operations: `createCurrentUserPreferences`, `getCurrentUserPreferences`, `update
       "id": "A1",
       "name": "Ask Timmy about a threat model",
       "actor": "security reviewer",
-      "narrative": "A security reviewer opens a Timmy chat session on a threat model, lists and reads it back, asks a question, reads the conversation history, refreshes the session's source snapshot after the threat model changed, and deletes the session. Messages to a deleted session return 404. Outcome: a transient chat session scoped to one threat model and one user.",
+      "narrative": "A security reviewer opens a Timmy chat session on a threat model, lists and reads it back, asks a question, reads the conversation history, refreshes the session's source snapshot after document access changed, and deletes the session. Messages to a deleted session return 404. Outcome: a transient chat session scoped to one threat model and one user.",
       "entry_point": "POST /threat_models/{threat_model_id}/chat/sessions",
       "evidence": [
         "wiki:Timmy-AI-Assistant.md:52",

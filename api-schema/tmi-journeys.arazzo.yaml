@@ -1,7 +1,7 @@
 arazzo: 1.0.1
 info:
   title: TMI user journeys
-  version: 1.22.28
+  version: 3.0.4
   summary: Representative end-to-end API paths for the confirmed TMI user journeys
   description: One workflow per confirmed journey (J6 is split into three sub-flows). Bearer tokens are runtime
     inputs named <role>_token; obtain them with the J1 sign-in flow or the client-credentials grant (J12).
@@ -2060,7 +2060,7 @@ workflows:
         description: Internal UUID of a dedicated throwaway user to offboard (never the administrator)
       successor_user_id:
         type: string
-        description: Internal UUID of the user who receives the removed user''s content
+        description: Internal UUID of the user who receives the removed user's content
       content_provider_id:
         type: string
         description: Content provider id whose token is cleared (idempotent when none exists)
@@ -2083,7 +2083,7 @@ workflows:
     outputs:
       user_id: $response.body#/internal_uuid
   - stepId: list-content-tokens
-    description: List the user''s content tokens
+    description: List the user's content tokens
     operationId: adminListUserContentTokens
     parameters:
     - name: Authorization
@@ -2095,7 +2095,7 @@ workflows:
     successCriteria:
     - condition: $statusCode == 200
   - stepId: delete-content-token
-    description: Delete the user''s content token for the provider
+    description: Delete the user's content token for the provider
     operationId: adminDeleteUserContentToken
     parameters:
     - name: Authorization
@@ -2110,7 +2110,7 @@ workflows:
     successCriteria:
     - condition: $statusCode == 204
   - stepId: delete-linked-identity
-    description: Remove the user''s linked identity
+    description: Remove the user's linked identity
     operationId: adminDeleteUserIdentity
     parameters:
     - name: Authorization
@@ -2125,7 +2125,7 @@ workflows:
     successCriteria:
     - condition: $statusCode == 204
   - stepId: transfer-content
-    description: Transfer the user''s content to the successor
+    description: Transfer the user's content to the successor
     operationId: transferAdminUserOwnership
     parameters:
     - name: Authorization
@@ -2187,7 +2187,7 @@ workflows:
         description: Internal UUID of the dedicated throwaway user who leaves
       successor_user_id:
         type: string
-        description: Internal UUID of the user who receives the departing user''s content
+        description: Internal UUID of the user who receives the departing user's content
   steps:
   - stepId: hand-off-content
     description: Transfer own content to the successor
@@ -4682,7 +4682,7 @@ workflows:
     - condition: $response.body#/total == 0
 - workflowId: J6-reviewer-creates-model-and-restores-deleted
   summary: Security reviewer reviews, adds, and edits the threat model (direct creation, replace, delete and restore)
-  description: 'The reviewer creates a threat model directly (POST /threat_models, the alternate entry point), replaces its content with a conditional PUT, then deletes it, confirms it is gone (404), and restores it. Outcome: the restored model is readable again with its edited content. This workflow covers the J6 threat model lifecycle sub-flow.'
+  description: 'The reviewer creates a threat model directly (POST /threat_models, the alternate entry point), replaces its content with a conditional PUT, then deletes it, confirms it is gone (404), and restores it. Outcome: the restored model is readable again with its edited content. This workflow covers the J6 threat model lifecycle sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   inputs:
     type: object
     properties:
@@ -4796,7 +4796,7 @@ workflows:
     threat_model_id: $steps.create-threat-model.outputs.threat_model_id
 - workflowId: J6-reviewer-rolls-back-threat-model-edit
   summary: Security reviewer reviews, adds, and edits the threat model (roll back an edit from the audit trail)
-  description: 'The reviewer creates a threat model, waits for its create audit entry, edits the description, and rolls the model back to the create entry. REST audit entries are debounced server-side (about 10 seconds per object, and a mutation inside the window coalesces into the pending entry), so the flow waits for the create entry to flush on its own before editing; the audit step retries until it appears. The create entry is version 1, which is always stored as a full checkpoint, so it can be rolled back to (later versions are diffs and may return 410). Outcome: the model is back to its original description and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow.'
+  description: 'The reviewer creates a threat model, waits for its create audit entry, edits the description, and rolls the model back to the create entry. REST audit entries are debounced server-side (about 10 seconds per object, and a mutation inside the window coalesces into the pending entry), so the flow waits for the create entry to flush on its own before editing; the audit step retries until it appears. The create entry is version 1, which is always stored as a full checkpoint, so it can be rolled back to (later versions are diffs and may return 410). Outcome: the model is back to its original description and the rollback is itself audited. This workflow covers the J6 version rollback sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   inputs:
     type: object
     properties:
@@ -5076,7 +5076,7 @@ workflows:
     - condition: $statusCode == 404
 - workflowId: J6-reviewer-edits-and-restores-threats
   summary: Security reviewer reviews, adds, and edits the threat model (replace, bulk update, delete and restore threats)
-  description: 'The reviewer creates a threat, replaces it with a conditional PUT, bulk creates two more threats, bulk updates them, bulk deletes them, then deletes the first threat, confirms it is gone (404), and restores it. Outcome: the first threat is back with its replaced content. This workflow covers the J6 threat sub-flow.'
+  description: 'The reviewer creates a threat, replaces it with a conditional PUT, bulk creates two more threats, bulk updates them, bulk deletes them, then deletes the first threat, confirms it is gone (404), and restores it. Outcome: the first threat is back with its replaced content. This workflow covers the J6 threat sub-flow. The If-Match value comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   dependsOn:
   - J6-reviewer-creates-model-and-restores-deleted
   inputs:
@@ -6345,7 +6345,13 @@ workflows:
       value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
     requestBody:
       contentType: application/json
-      payload: [{"name": "Payments service", "type": "git", "uri": "https://github.com/example/payments.git"}, {"name": "Infrastructure code", "type": "git", "uri": "https://github.com/example/infra.git"}]
+      payload:
+        - name: Payments service
+          type: git
+          uri: https://github.com/example/payments.git
+        - name: Infrastructure code
+          type: git
+          uri: https://github.com/example/infra.git
     successCriteria:
     - condition: $statusCode == 201
     outputs:
@@ -6397,7 +6403,14 @@ workflows:
       value: $steps.bulk-create-repositories.outputs.first_id
     requestBody:
       contentType: application/json
-      payload: {"name": "Payments service", "type": "git", "uri": "https://github.com/example/payments.git", "description": "Card processing service", "parameters": {"refType": "branch", "refValue": "main"}}
+      payload:
+        name: Payments service
+        type: git
+        uri: https://github.com/example/payments.git
+        description: Card processing service
+        parameters:
+          refType: branch
+          refValue: main
     successCriteria:
     - condition: $statusCode == 200
   - stepId: patch-repository
@@ -6415,7 +6428,10 @@ workflows:
       value: $steps.bulk-create-repositories.outputs.first_id
     requestBody:
       contentType: application/json-patch+json
-      payload: [{"op": "replace", "path": "/description", "value": "Card processing service, PCI scope"}]
+      payload:
+        - op: replace
+          path: /description
+          value: Card processing service, PCI scope
     successCriteria:
     - condition: $statusCode == 200
   - stepId: bulk-upsert-repositories
@@ -6430,7 +6446,17 @@ workflows:
       value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
     requestBody:
       contentType: application/json
-      payload: [{"id": "$steps.bulk-create-repositories.outputs.first_id", "name": "Payments service", "type": "git", "uri": "https://github.com/example/payments.git", "description": "Payments, reviewed"}, {"id": "$steps.bulk-create-repositories.outputs.second_id", "name": "Infrastructure code", "type": "git", "uri": "https://github.com/example/infra.git", "description": "Terraform and CI"}]
+      payload:
+        - id: $steps.bulk-create-repositories.outputs.first_id
+          name: Payments service
+          type: git
+          uri: https://github.com/example/payments.git
+          description: Payments, reviewed
+        - id: $steps.bulk-create-repositories.outputs.second_id
+          name: Infrastructure code
+          type: git
+          uri: https://github.com/example/infra.git
+          description: Terraform and CI
     successCriteria:
     - condition: $statusCode == 200
   - stepId: delete-repository
@@ -6525,7 +6551,9 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
     requestBody:
       contentType: application/json
-      payload: {"key": "classification", "value": "restricted"}
+      payload:
+        key: classification
+        value: restricted
     successCriteria:
     - condition: $statusCode == 201
     outputs:
@@ -6545,7 +6573,11 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
     requestBody:
       contentType: application/json
-      payload: [{"key": "owner", "value": "platform-team"}, {"key": "review-cycle", "value": "quarterly"}]
+      payload:
+        - key: owner
+          value: platform-team
+        - key: review-cycle
+          value: quarterly
     successCriteria:
     - condition: $statusCode == 201
   - stepId: list-repository-metadata
@@ -6600,7 +6632,8 @@ workflows:
       value: $steps.create-repository-metadata.outputs.first_key
     requestBody:
       contentType: application/json
-      payload: {"value": "confidential"}
+      payload:
+        value: confidential
     successCriteria:
     - condition: $statusCode == 200
   - stepId: bulk-upsert-repository-metadata
@@ -6618,7 +6651,11 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
     requestBody:
       contentType: application/json
-      payload: [{"key": "owner", "value": "security-team"}, {"key": "ticket", "value": "SEC-3001"}]
+      payload:
+        - key: owner
+          value: security-team
+        - key: ticket
+          value: SEC-3001
     successCriteria:
     - condition: $statusCode == 200
   - stepId: bulk-replace-repository-metadata
@@ -6636,7 +6673,11 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-repositories.outputs.repository_id
     requestBody:
       contentType: application/json
-      payload: [{"key": "ticket", "value": "SEC-3001"}, {"key": "scratch", "value": "temporary"}]
+      payload:
+        - key: ticket
+          value: SEC-3001
+        - key: scratch
+          value: temporary
     successCriteria:
     - condition: $statusCode == 200
   - stepId: delete-repository-metadata-key
@@ -6727,7 +6768,9 @@ workflows:
       value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.threat_model_id
     requestBody:
       contentType: application/json
-      payload: {"name": "Follow-up actions", "content": "Open questions for the owners."}
+      payload:
+        name: Follow-up actions
+        content: Open questions for the owners.
     successCriteria:
     - condition: $statusCode == 201
     outputs:
@@ -6778,7 +6821,10 @@ workflows:
       value: $workflows.J6-reviewer-adds-assets-documents-repositories-notes.outputs.note_id
     requestBody:
       contentType: application/json
-      payload: {"name": "Review summary", "content": "Final findings and recommendations.", "description": "Reviewer summary"}
+      payload:
+        name: Review summary
+        content: Final findings and recommendations.
+        description: Reviewer summary
     successCriteria:
     - condition: $statusCode == 200
   - stepId: delete-note
@@ -6873,7 +6919,9 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
     requestBody:
       contentType: application/json
-      payload: {"key": "classification", "value": "restricted"}
+      payload:
+        key: classification
+        value: restricted
     successCriteria:
     - condition: $statusCode == 201
     outputs:
@@ -6893,7 +6941,11 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
     requestBody:
       contentType: application/json
-      payload: [{"key": "owner", "value": "platform-team"}, {"key": "review-cycle", "value": "quarterly"}]
+      payload:
+        - key: owner
+          value: platform-team
+        - key: review-cycle
+          value: quarterly
     successCriteria:
     - condition: $statusCode == 201
   - stepId: list-note-metadata
@@ -6948,7 +7000,8 @@ workflows:
       value: $steps.create-note-metadata.outputs.first_key
     requestBody:
       contentType: application/json
-      payload: {"value": "confidential"}
+      payload:
+        value: confidential
     successCriteria:
     - condition: $statusCode == 200
   - stepId: bulk-upsert-note-metadata
@@ -6966,7 +7019,11 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
     requestBody:
       contentType: application/json
-      payload: [{"key": "owner", "value": "security-team"}, {"key": "ticket", "value": "SEC-3001"}]
+      payload:
+        - key: owner
+          value: security-team
+        - key: ticket
+          value: SEC-3001
     successCriteria:
     - condition: $statusCode == 200
   - stepId: bulk-replace-note-metadata
@@ -6984,7 +7041,11 @@ workflows:
       value: $workflows.J6-reviewer-edits-and-restores-notes.outputs.note_id
     requestBody:
       contentType: application/json
-      payload: [{"key": "ticket", "value": "SEC-3001"}, {"key": "scratch", "value": "temporary"}]
+      payload:
+        - key: ticket
+          value: SEC-3001
+        - key: scratch
+          value: temporary
     successCriteria:
     - condition: $statusCode == 200
   - stepId: delete-note-metadata-key
@@ -7495,7 +7556,8 @@ workflows:
   summary: Security reviewer reviews, adds, and edits the threat model (failure paths)
   description: Negative paths for journey J6 (Security reviewer reviews, adds, and edits the threat model), from
     requirements R26, R33, R37. Each step asserts the documented 4xx status (and the error code where the requirement
-    names one). No negative call changes state.
+    names one). No negative call changes state. The 428 steps require server.require_if_match=true (default false);
+    with it off those writes succeed.
   dependsOn:
   - J6-reviewer-builds-diagram-and-shares-model
   inputs:
@@ -7853,7 +7915,8 @@ workflows:
       value: $workflows.J6-reviewer-builds-diagram-and-shares-model.outputs.threat_model_id
     requestBody:
       contentType: application/json
-      payload: [{"name": "Repository without a uri"}]
+      payload:
+        - name: Repository without a uri
     successCriteria:
     - condition: $statusCode == 400
   - stepId: replace-unknown-note
@@ -7871,7 +7934,9 @@ workflows:
       value: 00000000-0000-0000-0000-000000000000
     requestBody:
       contentType: application/json
-      payload: {"name": "Ghost note", "content": "No such note."}
+      payload:
+        name: Ghost note
+        content: No such note.
     successCriteria:
     - condition: $statusCode == 404
   - stepId: read-unknown-diagram
@@ -7966,6 +8031,7 @@ workflows:
         cells: []
     successCriteria:
     - condition: $statusCode == 428
+    - condition: $response.body#/error == 'if_match_required'
   - stepId: replace-diagram-stale-if-match
     description: Replace a diagram with a stale If-Match version (409).
     operationId: updateThreatModelDiagram
@@ -8172,8 +8238,7 @@ workflows:
   summary: Sign in, keep the session, and link identities (unlink a linked identity)
   description: 'A user who has linked a second identity provider (see the J1 main workflow) reads their profile, lists
     their linked identities, unlinks one, and confirms it is gone: a second delete of the same id is 404. Outcome:
-    the account keeps only its primary identity. The primary identity cannot be removed and service accounts are not
-    permitted (403). This workflow covers the J1 unlink sub-flow.'
+    the account keeps only its remaining identities. Service accounts are not permitted (403). This workflow covers the J1 unlink sub-flow.'
   dependsOn:
   - J1-sign-in-session-and-identity
   inputs:
@@ -8358,7 +8423,7 @@ workflows:
     - condition: $statusCode == 200
     - condition: $response.body#/value == 'scratch'
   - stepId: reencrypt-settings
-    description: 409 means encryption is not enabled on this server (a precondition, not a failure).
+    description: 409 means encryption is not enabled on this server or too many settings are unreadable (ErrTooManyUnreadableSettings); either is a precondition, not a failure.
     operationId: reencryptSystemSettings
     parameters:
     - name: Authorization
@@ -9260,7 +9325,7 @@ workflows:
     team_id: $steps.create-team.outputs.team_id
 - workflowId: J15-project-edit-and-retire
   summary: 'Maintain teams and projects: project lifecycle (create, read, replace, delete)'
-  description: 'A user creates a team and a project under it, reads the project, replaces it with a conditional PUT, then deletes the project and confirms it is gone (404), and removes the team. Outcome: neither project nor team remains. This workflow covers the J15 project lifecycle sub-flow. The first If-Match comes from the GET ETag header, which the server does not yet emit (issue #1317); the PUT response ETag is checked by reading the project again.'
+  description: 'A user creates a team and a project under it, reads the project, replaces it with a conditional PUT, then deletes the project and confirms it is gone (404), and removes the team. Outcome: neither project nor team remains. This workflow covers the J15 project lifecycle sub-flow. The first If-Match comes from the GET ETag header, which the server does not yet emit (issue #1317).'
   dependsOn:
   - J15-maintain-teams-and-projects
   inputs:
