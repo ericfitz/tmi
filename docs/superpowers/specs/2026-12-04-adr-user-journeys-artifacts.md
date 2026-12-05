@@ -37,3 +37,18 @@ Comparison, against `api-schema/tmi-openapi.json` (335 operationIds):
 - **Gap:** 212 operations appear only in the scripted file. They are mostly the per-resource CRUD and metadata matrix (bulk and by-key metadata, restore, audit trail), discovery endpoints (OIDC, JWKS, SAML, `getApiInfo`, `getClientConfig`), Timmy chat, quotas, ownership transfer, and team and project get/update/delete. 19 spec operations appear in neither file.
 
 Recommendation: retire the scripted file and its generators. Its breadth is single-step scaffolding with no consumer, and it is already drifting from the spec. Before retiring it, either accept the 212-operation gap or add journeys for the operations that matter (#1310).
+
+## Amendment: full coverage, then retirement (human decisions, Eric, 2026-12-05; #1310)
+
+`docs/journeys.md` already assigns 319 of the 335 operations to J1–J17. The Arazzo gap exists because each journey's workflow takes one representative path through its operations. The decisions:
+
+1. **Critical journeys stay critical.** The J1–J17 journey set is unchanged. Operations already assigned to a journey are covered by more Arazzo sub-flow workflows under that journey in `api-schema/tmi-journeys.arazzo.yaml`, as J6 already does.
+2. **Additional journeys.** The 16 operations no journey owns (Timmy chat, content and usability feedback, user preferences) become journeys A1–A3 in `docs/additional-journeys.md` (same format and JSON contract as `docs/journeys.md`), with workflows in `api-schema/tmi-additional-journeys.arazzo.yaml`. Like `docs/journeys.md`, this file is an explicit exception to the `docs/` deprecation.
+3. **No scaffolds.** Every workflow except a `*-failure-paths` workflow has at least three steps and feeds an earlier step's output into a later step. Single-operation journeys are not journeys.
+4. **Exempt list.** Seven operations whose success path needs a browser redirect or a live third-party service are exempt from coverage, with reasons, in `api-schema/arazzo-coverage-exempt.yaml`: `handleOAuthCallback`, `contentOAuthCallback`, `initiateSAMLLogin`, `processSAMLResponse`, `processSAMLLogout`, `processSAMLLogoutPost`, `grantMicrosoftFilePermission`.
+5. **Coverage lint.** `scripts/check-arazzo-journeys.py` fails unless the two Arazzo files plus the exempt list cover every spec operation, and on stale or unexplained exempt entries. It runs through `scripts/lint-arazzo-journeys.sh` in `make lint` and in CI, so every new endpoint needs a journey step.
+6. **Retirement.** The scripted `tmi.arazzo.{yaml,json}` and `api-schema/arazzo/scaffolds` are deleted. The generator scripts are kept for historical interest in `scripts/archive/arazzo/` (unmaintained, no Make or npm targets). This replaces #1310's "delete the scripts" criterion.
+
+### Amendment: success-path coverage (human decision, Eric, 2026-12-05; #1310 final review)
+
+An operation counts as covered only if at least one step calls it and asserts a success (2xx or 3xx) status. A step that only asserts a 4xx no longer counts. `confirmIdentityLink` and `getPendingIdentityLink` are added to the exempt list, because their success path needs a real second identity-provider login that a workflow can't drive. The exempt list now has nine operations, and this supersedes the count of seven in decision 4 above.

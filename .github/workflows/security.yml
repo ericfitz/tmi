@@ -117,14 +117,23 @@ jobs:
         # Pin the version: the quobix install_vacuum.sh script auto-detects the
         # latest release, and when that detection hiccups it builds a URL with an
         # empty version and 404s, flaking this required check. Download a pinned
-        # release asset directly instead.
+        # release asset directly instead. 0.43.0 is the minimum tested: 0.29.7
+        # cannot parse Arazzo documents ("spec type not supported by libopenapi").
         env:
-          VACUUM_VERSION: "0.29.7"
+          VACUUM_VERSION: "0.43.0"
         run: |
           curl -fsSL "https://github.com/daveshanley/vacuum/releases/download/v${VACUUM_VERSION}/vacuum_${VACUUM_VERSION}_linux_x86_64.tar.gz" -o /tmp/vacuum.tar.gz
           tar -xzf /tmp/vacuum.tar.gz -C /tmp vacuum
           sudo install -m 0755 /tmp/vacuum /usr/local/bin/vacuum
           vacuum version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Lint Arazzo journeys
+        run: |
+          bash scripts/lint-arazzo-journeys.sh
+          uv run --with pytest --with pyyaml pytest scripts/test_check_arazzo_journeys.py scripts/test_gen_arazzo_journeys_ignore.py -q
 
       - name: Validate OpenAPI specification
         run: |

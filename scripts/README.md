@@ -22,9 +22,7 @@ This directory contains scripts that are actively used by the refactored build s
 
 ### Arazzo Workflow Tools
 
-- **`generate-arazzo-scaffold.sh`** - Generates base Arazzo scaffold from OpenAPI using Redocly CLI
-- **`enhance-arazzo-with-workflows.py`** - Enhances Arazzo specifications with TMI workflow knowledge from api-workflows.json
-- **`validate-arazzo.py`** - Validates Arazzo specification using Spectral
+- **`lint-arazzo-journeys.sh`** - Lints and coverage-checks the journey-based Arazzo files (`pnpm run arazzo:lint:journeys`). The old scripted generators are archived in `archive/arazzo/`.
 
 ### Development Utilities
 
