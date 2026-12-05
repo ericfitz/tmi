@@ -189,3 +189,55 @@ def test_skip_coverage_ignores_uncovered(tmp_path):
     docs = [arazzo(chained("j1", ["opA", "opA", "opC"]))]
     r = run(tmp_path, docs, extra_args=["--skip-coverage"])
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+SHAPE_MSG = "no step uses $steps.<id>.outputs.<name> from an earlier step"
+
+
+def three_steps(extra_by_index):
+    steps = [step("s1", "opA"), step("s2", "opB", "201"), step("s3", "opC")]
+    for i, extra in extra_by_index.items():
+        steps[i].update(extra)
+    return steps
+
+
+def test_forward_reference_does_not_chain(tmp_path):
+    steps = three_steps(
+        {
+            0: {"requestBody": {"payload": "$steps.s3.outputs.x"}},
+            2: {"outputs": {"x": "$response.body#/id"}},
+        }
+    )
+    wf = {"workflowId": "fwd", "steps": steps}
+    r = run(tmp_path, [arazzo(wf), full_docs()[1]])
+    assert r.returncode == 1
+    assert any("fwd" in line and SHAPE_MSG in line for line in r.stdout.splitlines())
+
+
+def test_self_reference_does_not_chain(tmp_path):
+    steps = three_steps(
+        {
+            0: {
+                "outputs": {"x": "$response.body#/id"},
+                "requestBody": {"payload": "$steps.s1.outputs.x"},
+            }
+        }
+    )
+    wf = {"workflowId": "selfref", "steps": steps}
+    r = run(tmp_path, [arazzo(wf), full_docs()[1]])
+    assert r.returncode == 1
+    assert any(
+        "selfref" in line and SHAPE_MSG in line for line in r.stdout.splitlines()
+    )
+
+
+def test_operation_path_counts_as_covered(tmp_path):
+    wf = chained("j1", ["opA", "opA", "opA"])
+    wf["steps"][1] = {
+        "stepId": "s2",
+        "operationPath": "{$sourceDescriptions.tmi.url}#/paths/~1c~1{id}/get",
+        "parameters": [{"name": "id", "in": "path", "value": "x"}],
+        "successCriteria": [{"condition": "$statusCode == 200"}],
+    }
+    r = run(tmp_path, [arazzo(wf)], exempt=[{"operationId": "opB", "reason": "x."}])
+    assert r.returncode == 0, r.stdout + r.stderr
