@@ -1,0 +1,423 @@
+arazzo: 1.0.1
+info:
+  title: TMI additional journeys
+  version: 3.0.4
+  summary: Secondary journeys A1-A3 that cover operations no critical journey owns
+  description: Journeys A1-A3 are outside the critical set in docs/journeys.md and exist for full API coverage under
+    the ADR amendment for issue 1310. Bearer tokens are runtime inputs named <role>_token; obtain them with the J1 sign-in
+    flow.
+sourceDescriptions:
+- name: tmi
+  url: ./tmi-openapi.json
+  type: openapi
+workflows:
+- workflowId: A1-ask-timmy-about-threat-model
+  summary: Ask Timmy about a threat model (additional journey A1, depends on J6)
+  description: 'A security reviewer opens a Timmy chat session on a threat model, finds it again in the session list,
+    reads it back, asks a question, reads the conversation history, refreshes the session''s source snapshot after
+    the threat model changed, and finally deletes the session. Session creation answers with a server-sent event
+    stream, so the session id is taken from the session list. Outcome: a transient chat session that is gone after
+    deletion.'
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for a security reviewer (obtained out of band through the J1 sign-in flow)
+      threat_model_id:
+        type: string
+        description: Threat model the reviewer has at least reader access to (from journey J6)
+  steps:
+  - stepId: create-session
+    description: Start a chat session (SSE progress stream)
+    operationId: createTimmyChatSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        title: Review of data flows and trust boundaries
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-sessions
+    description: List the reviewer's sessions on the threat model and pick the newest
+    operationId: listTimmyChatSessions
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      session_id: $response.body#/sessions/0/id
+  - stepId: get-session
+    description: Read the session back
+    operationId: getTimmyChatSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $steps.list-sessions.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: ask-question
+    description: Send a question (SSE token stream)
+    operationId: createTimmyChatMessage
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $steps.list-sessions.outputs.session_id
+    requestBody:
+      contentType: application/json
+      payload:
+        content: Which trust boundaries have no threat recorded against them?
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: list-messages
+    description: Read the conversation history
+    operationId: listTimmyChatMessages
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $steps.list-sessions.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: refresh-sources
+    description: Rebuild the session's source snapshot after the threat model changed
+    operationId: refreshTimmySources
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $steps.list-sessions.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: delete-session
+    description: End the conversation
+    operationId: deleteTimmyChatSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $steps.list-sessions.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 204
+  outputs:
+    session_id: $steps.list-sessions.outputs.session_id
+- workflowId: A1-timmy-deleted-session-failure-paths
+  summary: Ask Timmy about a threat model (failure paths)
+  description: Negative paths for additional journey A1. Each step asserts a documented 4xx status. No negative call
+    changes state.
+  dependsOn:
+  - A1-ask-timmy-about-threat-model
+  inputs:
+    type: object
+    properties:
+      reviewer_token:
+        type: string
+        description: Bearer access token for the security reviewer
+      threat_model_id:
+        type: string
+        description: Threat model the A1 session was created on
+  steps:
+  - stepId: get-deleted-session
+    description: The A1 session no longer exists
+    operationId: getTimmyChatSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $workflows.A1-ask-timmy-about-threat-model.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: message-deleted-session
+    description: A message to the deleted session is refused
+    operationId: createTimmyChatMessage
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $workflows.A1-ask-timmy-about-threat-model.outputs.session_id
+    requestBody:
+      contentType: application/json
+      payload:
+        content: Are you still there?
+    successCriteria:
+    - condition: $statusCode == 404
+  - stepId: delete-session-again
+    description: A second delete reports the session as gone
+    operationId: deleteTimmyChatSession
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.reviewer_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: session_id
+      in: path
+      value: $workflows.A1-ask-timmy-about-threat-model.outputs.session_id
+    successCriteria:
+    - condition: $statusCode == 404
+- workflowId: A2-give-content-and-usability-feedback
+  summary: Give feedback on content and usability (additional journey A2, depends on J1)
+  description: 'A user rates a generated note in a threat model with a thumbs-up and reads the feedback back, then
+    rates a UI surface and an administrator reads the usability feedback. Both feedback surfaces are append-only.
+    Outcome: one content feedback row and one usability feedback row, each retrievable by id.'
+  inputs:
+    type: object
+    properties:
+      user_token:
+        type: string
+        description: Bearer access token for an ordinary user with reader access to the threat model
+      admin_token:
+        type: string
+        description: Bearer access token for an interactive administrator (usability feedback is admin-read)
+      threat_model_id:
+        type: string
+        description: Threat model the user can read
+      note_id:
+        type: string
+        description: Note in that threat model to rate
+  steps:
+  - stepId: create-content-feedback
+    description: Thumbs-up on a note
+    operationId: createContentFeedback
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    requestBody:
+      contentType: application/json
+      payload:
+        sentiment: up
+        target_type: note
+        target_id: $inputs.note_id
+        verbatim: The summary captured the key data flows.
+        client_id: tmi-ux
+        client_version: 0.42.1
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      content_feedback_id: $response.body#/id
+  - stepId: list-content-feedback
+    description: List feedback for the note
+    operationId: listContentFeedback
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: target_type
+      in: query
+      value: note
+    - name: sentiment
+      in: query
+      value: up
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: get-content-feedback
+    description: Fetch the row just created
+    operationId: getContentFeedback
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    - name: threat_model_id
+      in: path
+      value: $inputs.threat_model_id
+    - name: feedback_id
+      in: path
+      value: $steps.create-content-feedback.outputs.content_feedback_id
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: create-usability-feedback
+    description: Thumbs-down on a UI surface
+    operationId: createUsabilityFeedback
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        sentiment: down
+        surface: threat_modeling.dfd_canvas
+        client_id: tmi-ux
+        client_version: 0.42.1
+        verbatim: Edge routing is hard to follow on large diagrams.
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      usability_feedback_id: $response.body#/id
+  - stepId: list-usability-feedback
+    description: An administrator lists all usability feedback
+    operationId: listUsabilityFeedback
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    successCriteria:
+    - condition: $statusCode == 200
+  - stepId: get-usability-feedback
+    description: An administrator fetches the row just created
+    operationId: getUsabilityFeedback
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.admin_token}
+    - name: id
+      in: path
+      value: $steps.create-usability-feedback.outputs.usability_feedback_id
+    successCriteria:
+    - condition: $statusCode == 200
+  outputs:
+    content_feedback_id: $steps.create-content-feedback.outputs.content_feedback_id
+    usability_feedback_id: $steps.create-usability-feedback.outputs.usability_feedback_id
+- workflowId: A3-manage-personal-preferences
+  summary: Manage personal preferences (additional journey A3, depends on J1)
+  description: 'A user stores client preferences, reads them back, changes them with a full replace, and reads again.
+    Preferences are a JSON object keyed by client name. Outcome: the stored preferences equal the last PUT body.'
+  inputs:
+    type: object
+    properties:
+      user_token:
+        type: string
+        description: Bearer access token for a user whose preferences are not yet stored
+  steps:
+  - stepId: create-preferences
+    description: Store initial preferences for the tmi-ux client
+    operationId: createCurrentUserPreferences
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        tmi-ux:
+          theme: light
+          page_size: 25
+    successCriteria:
+    - condition: $statusCode == 201
+    outputs:
+      initial_theme: $response.body#/tmi-ux/theme
+  - stepId: get-preferences
+    description: Read the preferences back
+    operationId: getCurrentUserPreferences
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      stored_theme: $response.body#/tmi-ux/theme
+  - stepId: update-preferences
+    description: Replace the preferences, adding a second client
+    operationId: updateCurrentUserPreferences
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        tmi-ux:
+          theme: dark
+          page_size: 50
+        tmi-cli:
+          output: json
+    successCriteria:
+    - condition: $statusCode == 200
+    outputs:
+      updated_theme: $response.body#/tmi-ux/theme
+  - stepId: get-updated-preferences
+    description: Confirm the replacement
+    operationId: getCurrentUserPreferences
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    successCriteria:
+    - condition: $statusCode == 200
+    - condition: $response.body#/tmi-ux/theme == $steps.update-preferences.outputs.updated_theme
+  outputs:
+    theme: $steps.update-preferences.outputs.updated_theme
+- workflowId: A3-preferences-conflict-failure-paths
+  summary: Manage personal preferences (failure paths)
+  description: Negative paths for additional journey A3. Creating preferences that already exist is a conflict. No
+    negative call changes state.
+  dependsOn:
+  - A3-manage-personal-preferences
+  inputs:
+    type: object
+    properties:
+      user_token:
+        type: string
+        description: Bearer access token of the user whose preferences A3 stored
+  steps:
+  - stepId: create-preferences-again
+    description: Preferences already exist
+    operationId: createCurrentUserPreferences
+    parameters:
+    - name: Authorization
+      in: header
+      value: Bearer {$inputs.user_token}
+    requestBody:
+      contentType: application/json
+      payload:
+        tmi-ux:
+          theme: light
+    successCriteria:
+    - condition: $statusCode == 409
