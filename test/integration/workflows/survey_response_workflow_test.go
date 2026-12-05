@@ -227,6 +227,69 @@ func TestSurveyResponseWorkflow(t *testing.T) {
 		t.Logf("Updated survey response: %s", responseID)
 	})
 
+	// #1307: the draft PUT dropped ui_state and project_id and stored both as
+	// null, so every tmi-ux autosave wiped them.
+	t.Run("UpdateResponse_KeepsUIStateAndProjectID", func(t *testing.T) {
+		teamResp, err := client.Do(framework.Request{Method: "POST", Path: "/teams", Body: framework.NewTeamFixture().
+			WithName(framework.UniqueName("Survey Response Team")).WithStatus("active")})
+		framework.AssertNoError(t, err, "Failed to create team")
+		framework.AssertStatusCreated(t, teamResp)
+		teamID := framework.ExtractID(t, teamResp, "id")
+		projResp, err := client.Do(framework.Request{Method: "POST", Path: "/projects", Body: framework.NewProjectFixture(teamID).
+			WithName(framework.UniqueName("Survey Response Project")).WithStatus("active")})
+		framework.AssertNoError(t, err, "Failed to create project")
+		framework.AssertStatusCreated(t, projResp)
+		projectID := framework.ExtractID(t, projResp, "id")
+		t.Cleanup(func() {
+			_, _ = client.Do(framework.Request{Method: "DELETE", Path: "/projects/" + projectID})
+			_, _ = client.Do(framework.Request{Method: "DELETE", Path: "/teams/" + teamID})
+		})
+
+		put := func(body map[string]interface{}) *framework.Response {
+			resp, err := client.Do(framework.Request{Method: "PUT", Path: "/intake/survey_responses/" + responseID, Body: body})
+			framework.AssertNoError(t, err, "PUT failed")
+			return resp
+		}
+		resp := put(map[string]interface{}{
+			"survey_id":  surveyID,
+			"answers":    map[string]interface{}{"project_name": "Updated Project Name"},
+			"ui_state":   map[string]interface{}{"currentPageNo": 2},
+			"project_id": projectID,
+		})
+		framework.AssertStatusOK(t, resp)
+		framework.AssertJSONField(t, resp, "project_id", projectID)
+
+		getResp, err := client.Do(framework.Request{Method: "GET", Path: "/intake/survey_responses/" + responseID})
+		framework.AssertNoError(t, err, "GET failed")
+		framework.AssertStatusOK(t, getResp)
+		var got struct {
+			UIState   map[string]interface{} `json:"ui_state"`
+			ProjectID string                 `json:"project_id"`
+		}
+		framework.AssertNoError(t, json.Unmarshal(getResp.Body, &got), "Failed to parse response")
+		if got.UIState["currentPageNo"] != float64(2) {
+			t.Errorf("ui_state not stored: got %v", got.UIState)
+		}
+		if got.ProjectID != projectID {
+			t.Errorf("project_id not stored: got %q, want %q", got.ProjectID, projectID)
+		}
+
+		// A project that does not exist is the client's error, not a 500.
+		resp = put(map[string]interface{}{"survey_id": surveyID, "project_id": "00000000-0000-4000-8000-000000000000"})
+		if resp.StatusCode != 400 {
+			t.Errorf("nonexistent project_id: got %d, want 400 (%s)", resp.StatusCode, resp.Body)
+		}
+
+		// PUT replaces: omitting both clears them (and frees the project for cleanup).
+		resp = put(map[string]interface{}{"survey_id": surveyID, "answers": map[string]interface{}{"project_name": "Updated Project Name"}})
+		framework.AssertStatusOK(t, resp)
+		var cleared map[string]interface{}
+		framework.AssertNoError(t, json.Unmarshal(resp.Body, &cleared), "Failed to parse response")
+		if cleared["ui_state"] != nil || cleared["project_id"] != nil {
+			t.Errorf("PUT without ui_state/project_id must clear them: got ui_state=%v project_id=%v", cleared["ui_state"], cleared["project_id"])
+		}
+	})
+
 	t.Run("PatchResponse_UpdateAnswers", func(t *testing.T) {
 		patchPayload := []map[string]interface{}{
 			{
