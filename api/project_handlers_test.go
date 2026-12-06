@@ -356,6 +356,35 @@ func TestUpdateProject(t *testing.T) {
 		assert.Equal(t, "Updated Name", updated.Name)
 	})
 
+	t.Run("forbidden when moving to a team without membership", func(t *testing.T) {
+		projectStore := newMockProjectStore()
+		seedProjectInStore(projectStore, testProjectID, "Existing Project", testTeamID)
+		saveTeamProjectStores(t, nil, projectStore)
+
+		db := setupTestTeamAuthDB(t)
+		seedTeamAuthData(t, db, testTeamID, testUserUUID)
+		seedProjectAuthData(t, db, testProjectID, testTeamID)
+		destinationTeamID := "22222222-2222-2222-2222-222222222222"
+		err := db.Create(&models.TeamRecord{
+			ID:                    models.DBVarchar(destinationTeamID),
+			Name:                  "Destination Team",
+			CreatedByInternalUUID: models.DBVarchar("destination-owner"),
+		}).Error
+		require.NoError(t, err)
+
+		destinationUUID, _ := uuid.Parse(destinationTeamID)
+		body := ProjectInput{Name: "Moved Project", TeamId: destinationUUID}
+		bodyBytes, _ := json.Marshal(body)
+		projectUUID, _ := uuid.Parse(testProjectID)
+		c, w := CreateTestGinContextWithBody("PUT", "/projects/"+testProjectID, "application/json", bodyBytes)
+		TestUsers.Owner.SetContext(c)
+
+		server.UpdateProject(c, projectUUID, UpdateProjectParams{})
+
+		assert.Equal(t, http.StatusForbidden, w.Code)
+		assert.Equal(t, "Existing Project", projectStore.projects[testProjectID].Name)
+	})
+
 	t.Run("invalid body", func(t *testing.T) {
 		projectStore := newMockProjectStore()
 		saveTeamProjectStores(t, nil, projectStore)
