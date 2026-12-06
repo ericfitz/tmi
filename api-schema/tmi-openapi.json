@@ -376,7 +376,8 @@
                 "maxLength": 32,
                 "readOnly": true,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "access_status": {
                 "type": "string",
@@ -396,7 +397,8 @@
                 "nullable": true,
                 "description": "Content provider that handles this documents URI (e.g., google_drive, http)",
                 "example": "google_drive",
-                "readOnly": true
+                "readOnly": true,
+                "x-omitempty": true
               },
               "access_diagnostics": {
                 "allOf": [
@@ -407,14 +409,16 @@
                 "nullable": true,
                 "readOnly": true,
                 "description": "Per-viewer access diagnostics; present when access_status is not 'accessible'",
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "access_status_updated_at": {
                 "type": "string",
                 "format": "date-time",
                 "nullable": true,
                 "readOnly": true,
-                "description": "Timestamp of the last access_status transition (RFC3339)"
+                "description": "Timestamp of the last access_status transition (RFC3339)",
+                "x-omitempty": true
               },
               "alias": {
                 "type": "integer",
@@ -531,7 +535,8 @@
             },
             "description": "Key-value pairs for additional diagram metadata",
             "nullable": true,
-            "maxItems": 10000
+            "maxItems": 10000,
+            "x-omitempty": true
           },
           "update_vector": {
             "type": "integer",
@@ -559,14 +564,16 @@
               }
             },
             "nullable": true,
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-omitempty": true
           },
           "description": {
             "type": "string",
             "maxLength": 2048,
             "nullable": true,
             "description": "Optional description of the diagram",
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "include_in_report": {
             "type": "boolean",
@@ -585,7 +592,8 @@
             "maxLength": 32,
             "readOnly": true,
             "nullable": true,
-            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+            "x-omitempty": true
           },
           "color_palette": {
             "type": "array",
@@ -594,7 +602,8 @@
             },
             "description": "Custom color palette for diagram elements, ordered by position",
             "nullable": true,
-            "maxItems": 8
+            "maxItems": 8,
+            "x-omitempty": true
           },
           "auto_generated": {
             "type": "boolean",
@@ -703,7 +712,8 @@
             },
             "description": "Key-value pairs for additional diagram metadata",
             "nullable": true,
-            "maxItems": 10000
+            "maxItems": 10000,
+            "x-omitempty": true
           },
           "image": {
             "type": "object",
@@ -724,14 +734,16 @@
               }
             },
             "nullable": true,
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-omitempty": true
           },
           "description": {
             "type": "string",
             "maxLength": 2048,
             "nullable": true,
             "description": "Optional description of the diagram",
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "include_in_report": {
             "type": "boolean",
@@ -750,7 +762,8 @@
             },
             "description": "Custom color palette for diagram elements, ordered by position",
             "nullable": true,
-            "maxItems": 8
+            "maxItems": 8,
+            "x-omitempty": true
           },
           "cells": {
             "type": "array",
@@ -923,7 +936,8 @@
             "description": "ID of the parent cell for nested/grouped nodes (UUID)",
             "nullable": true,
             "maxLength": 36,
-            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$"
+            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$",
+            "x-omitempty": true
           },
           "children": {
             "type": "array",
@@ -1181,7 +1195,8 @@
                 "maxLength": 32,
                 "readOnly": true,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "version": {
                 "type": "integer",
@@ -1306,7 +1321,8 @@
                 "maxLength": 32,
                 "readOnly": true,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "auto_generated": {
                 "type": "boolean",
@@ -1531,7 +1547,8 @@
               }
             },
             "additionalProperties": false,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           }
         },
         "required": [
@@ -1736,7 +1753,8 @@
             "maxLength": 2048,
             "nullable": true,
             "description": "Optional description of the diagram",
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "created_at": {
             "type": "string",
@@ -1773,7 +1791,8 @@
               }
             },
             "nullable": true,
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-omitempty": true
           },
           "include_in_report": {
             "type": "boolean",
@@ -1792,7 +1811,8 @@
             "maxLength": 32,
             "readOnly": true,
             "nullable": true,
-            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+            "x-omitempty": true
           },
           "alias": {
             "type": "integer",
@@ -1943,7 +1963,8 @@
             ],
             "description": "Security reviewer assigned to this threat model. The assigned security reviewer automatically has the owner role on this threat model.",
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           },
           "deleted_at": {
             "type": "string",
@@ -1952,7 +1973,8 @@
             "maxLength": 32,
             "readOnly": true,
             "nullable": true,
-            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+            "x-omitempty": true
           },
           "alias": {
             "type": "integer",
@@ -2049,7 +2071,8 @@
             "description": "ID of the specific port on the node (optional)",
             "nullable": true,
             "maxLength": 64,
-            "pattern": "^[^\\x00-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x1F]*$",
+            "x-omitempty": true
           }
         },
         "example": {
@@ -2088,7 +2111,8 @@
                 "description": "Dash pattern for strokes",
                 "nullable": true,
                 "maxLength": 64,
-                "pattern": "^$|^[0-9]+(\\\\.[0-9]+)?(,[0-9]+(\\\\.[0-9]+)?)*$"
+                "pattern": "^$|^[0-9]+(\\\\.[0-9]+)?(,[0-9]+(\\\\.[0-9]+)?)*$",
+                "x-omitempty": true
               },
               "rx": {
                 "type": "number",
@@ -2276,7 +2300,8 @@
                 "description": "Dash pattern for the line",
                 "nullable": true,
                 "maxLength": 64,
-                "pattern": "^$|^[0-9]+(\\\\.[0-9]+)?(,[0-9]+(\\\\.[0-9]+)?)*$"
+                "pattern": "^$|^[0-9]+(\\\\.[0-9]+)?(,[0-9]+(\\\\.[0-9]+)?)*$",
+                "x-omitempty": true
               },
               "targetMarker": {
                 "type": "object",
@@ -2748,7 +2773,8 @@
             "description": "Description of the threat model",
             "maxLength": 2048,
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "owner": {
             "allOf": [
@@ -2780,7 +2806,8 @@
             },
             "description": "Key-value pairs for additional threat model metadata",
             "nullable": true,
-            "maxItems": 100
+            "maxItems": 100,
+            "x-omitempty": true
           },
           "issue_uri": {
             "type": "string",
@@ -2788,7 +2815,8 @@
             "description": "URL to an issue in an issue tracking system for this threat model",
             "maxLength": 1000,
             "pattern": "^$|^\\s*https?:\\/\\/[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?(\\/[^\\s]*)?\\s*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "status": {
             "type": "string",
@@ -2812,7 +2840,8 @@
             ],
             "description": "Security reviewer assigned to this threat model. When set, the security reviewer is automatically added to the authorization list with the owner role. The security reviewer's owner role cannot be removed via authorization changes while they remain assigned as security reviewer. To change the security reviewer's authorization, first unassign them as security reviewer.",
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           },
           "project_id": {
             "type": "string",
@@ -2820,7 +2849,8 @@
             "maxLength": 36,
             "nullable": true,
             "description": "Optional reference to the project this threat model belongs to",
-            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "x-omitempty": true
           }
         },
         "required": [
@@ -2869,7 +2899,8 @@
             "description": "Description of the threat model and its purpose",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "threat_model_framework": {
             "type": "string",
@@ -2883,7 +2914,8 @@
               "DIE",
               "PLOT4ai",
               ""
-            ]
+            ],
+            "x-omitempty": true
           },
           "authorization": {
             "type": "array",
@@ -2900,7 +2932,8 @@
             },
             "description": "Key-value pairs for additional threat model metadata",
             "nullable": true,
-            "maxItems": 100
+            "maxItems": 100,
+            "x-omitempty": true
           },
           "issue_uri": {
             "type": "string",
@@ -2908,7 +2941,8 @@
             "description": "URL to an issue in an issue tracking system for this threat model",
             "maxLength": 1000,
             "nullable": true,
-            "pattern": "^$|^\\s*https?:\\/\\/[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?(\\/[^\\s]*)?\\s*$"
+            "pattern": "^$|^\\s*https?:\\/\\/[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?(\\/[^\\s]*)?\\s*$",
+            "x-omitempty": true
           },
           "is_confidential": {
             "type": "boolean",
@@ -2921,7 +2955,8 @@
             "maxLength": 36,
             "nullable": true,
             "description": "Optional reference to the project this threat model belongs to. PUT replaces it: omitting it or sending null unlinks the threat model from its project. Setting a new value requires membership in the project's team (or administrator); otherwise, or if the project does not exist, the request fails with 403.",
-            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "x-omitempty": true
           }
         },
         "required": [
@@ -2961,14 +2996,16 @@
             "description": "Description of the threat and risk to the organization",
             "maxLength": 2048,
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "mitigation": {
             "type": "string",
             "description": "Recommended or planned mitigation(s) for the threat",
             "maxLength": 1024,
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "diagram_id": {
             "type": "string",
@@ -2976,7 +3013,8 @@
             "description": "Unique identifier of the associated diagram (if applicable) (UUID)",
             "nullable": true,
             "maxLength": 36,
-            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$"
+            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$",
+            "x-omitempty": true
           },
           "cell_id": {
             "type": "string",
@@ -2984,14 +3022,16 @@
             "description": "Unique identifier of the associated cell (if applicable) (UUID)",
             "nullable": true,
             "maxLength": 36,
-            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$"
+            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$",
+            "x-omitempty": true
           },
           "severity": {
             "type": "string",
             "description": "Severity level of the threat",
             "maxLength": 50,
             "pattern": "^[^\\x00-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "score": {
             "type": "number",
@@ -3005,7 +3045,8 @@
             "description": "Priority level for addressing the threat",
             "maxLength": 256,
             "pattern": "^[^\\x00-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "mitigated": {
             "type": "boolean",
@@ -3016,7 +3057,8 @@
             "description": "Current status of the threat",
             "maxLength": 128,
             "pattern": "^[^\\x00-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "threat_type": {
             "type": "array",
@@ -3039,7 +3081,8 @@
             },
             "description": "Key-value pairs for additional threat metadata",
             "nullable": true,
-            "maxItems": 100
+            "maxItems": 100,
+            "x-omitempty": true
           },
           "issue_uri": {
             "type": "string",
@@ -3047,7 +3090,8 @@
             "description": "URL to an issue in an issue tracking system for this threat",
             "maxLength": 1000,
             "pattern": "^$|^\\s*https?:\\/\\/[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?(\\/[^\\s]*)?\\s*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "asset_id": {
             "type": "string",
@@ -3055,7 +3099,8 @@
             "description": "Unique identifier of the associated asset (if applicable) (UUID)",
             "nullable": true,
             "maxLength": 36,
-            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$"
+            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$",
+            "x-omitempty": true
           },
           "cwe_id": {
             "type": "array",
@@ -3097,7 +3142,8 @@
                 "$ref": "#/components/schemas/SSVCScore"
               }
             ],
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           }
         },
         "required": [
@@ -3323,7 +3369,8 @@
                 "maxLength": 32,
                 "readOnly": true,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "alias": {
                 "type": "integer",
@@ -3415,7 +3462,8 @@
                 "maxLength": 32,
                 "readOnly": true,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "auto_generated": {
                 "type": "boolean",
@@ -3499,7 +3547,8 @@
                 "maxLength": 32,
                 "readOnly": true,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "alias": {
                 "type": "integer",
@@ -3609,7 +3658,8 @@
             "description": "Description of the asset",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "type": {
             "type": "string",
@@ -3632,7 +3682,8 @@
             "description": "Criticality level of the asset",
             "maxLength": 128,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x1F]*$",
+            "x-omitempty": true
           },
           "classification": {
             "type": "array",
@@ -3643,14 +3694,16 @@
             },
             "description": "Classification tags for the asset",
             "maxItems": 50,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "sensitivity": {
             "type": "string",
             "description": "Sensitivity label for the asset",
             "maxLength": 128,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x1F]*$",
+            "x-omitempty": true
           },
           "include_in_report": {
             "type": "boolean",
@@ -3710,7 +3763,8 @@
             "description": "Description of document purpose or content",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "uri": {
             "type": "string",
@@ -3759,7 +3813,8 @@
                 ],
                 "nullable": true,
                 "description": "Optional; when present, client has performed a Picker-based attachment",
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               }
             }
           }
@@ -3813,7 +3868,8 @@
             "description": "Description of note purpose or context",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "include_in_report": {
             "type": "boolean",
@@ -3870,7 +3926,8 @@
             "description": "Description of note purpose or context",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "metadata": {
             "type": "array",
@@ -3879,7 +3936,8 @@
             },
             "description": "Key-value pairs for additional note metadata",
             "nullable": true,
-            "maxItems": 100
+            "maxItems": 100,
+            "x-omitempty": true
           },
           "id": {
             "type": "string",
@@ -3922,7 +3980,8 @@
             "maxLength": 32,
             "readOnly": true,
             "nullable": true,
-            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+            "x-omitempty": true
           },
           "alias": {
             "type": "integer",
@@ -3955,14 +4014,16 @@
             "maxLength": 256,
             "pattern": "^[^<>\"'&]*$",
             "minLength": 1,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "description": {
             "type": "string",
             "description": "Description of the referenced source code",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "type": {
             "type": "string",
@@ -3974,7 +4035,8 @@
               "other"
             ],
             "maxLength": 16,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "parameters": {
             "type": "object",
@@ -4091,7 +4153,8 @@
             "nullable": true,
             "description": "Optional threat model filter (null means all threat models)",
             "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            "maxLength": 36
+            "maxLength": 36,
+            "x-omitempty": true
           },
           "name": {
             "type": "string",
@@ -4159,7 +4222,8 @@
             "nullable": true,
             "description": "Last successful delivery timestamp",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
-            "maxLength": 64
+            "maxLength": 64,
+            "x-omitempty": true
           },
           "publication_failures": {
             "type": "integer",
@@ -4202,7 +4266,8 @@
             "nullable": true,
             "description": "Optional threat model filter",
             "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            "maxLength": 36
+            "maxLength": 36,
+            "x-omitempty": true
           },
           "name": {
             "type": "string",
@@ -4304,7 +4369,8 @@
             "nullable": true,
             "description": "Next retry timestamp",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
-            "maxLength": 64
+            "maxLength": 64,
+            "x-omitempty": true
           },
           "last_error": {
             "type": "string",
@@ -4325,7 +4391,8 @@
             "nullable": true,
             "description": "Successful delivery timestamp",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
-            "maxLength": 64
+            "maxLength": 64,
+            "x-omitempty": true
           },
           "status_percent": {
             "type": "integer",
@@ -4345,7 +4412,8 @@
             "nullable": true,
             "description": "Last status update or delivery attempt",
             "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$",
-            "maxLength": 64
+            "maxLength": 64,
+            "x-omitempty": true
           },
           "addon_id": {
             "type": "string",
@@ -4353,7 +4421,8 @@
             "nullable": true,
             "description": "Add-on ID (for addon invocations only)",
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            "maxLength": 36
+            "maxLength": 36,
+            "x-omitempty": true
           },
           "invoked_by": {
             "allOf": [
@@ -4363,7 +4432,8 @@
             ],
             "nullable": true,
             "description": "User who invoked the add-on (for addon invocations only)",
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           }
         },
         "additionalProperties": false,
@@ -4995,7 +5065,8 @@
             "type": "integer",
             "minimum": 1,
             "nullable": true,
-            "description": "Maximum API requests per hour (optional)"
+            "description": "Maximum API requests per hour (optional)",
+            "x-omitempty": true
           },
           "created_at": {
             "type": "string",
@@ -5134,7 +5205,8 @@
             "type": "string",
             "format": "date-time",
             "nullable": true,
-            "description": "Last login timestamp"
+            "description": "Last login timestamp",
+            "x-omitempty": true
           },
           "is_admin": {
             "type": "boolean",
@@ -5160,7 +5232,8 @@
             "type": "boolean",
             "nullable": true,
             "readOnly": true,
-            "description": "Whether this is an automation/service account. Server-managed: set to true only when an automation account is created via the admin API. Nullable; null and false are equivalent."
+            "description": "Whether this is an automation/service account. Server-managed: set to true only when an automation account is created via the admin API. Nullable; null and false are equivalent.",
+            "x-omitempty": true
           }
         },
         "example": {
@@ -5598,7 +5671,8 @@
             "type": "string",
             "format": "uuid",
             "description": "Internal UUID of the user",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "user_email": {
             "type": "string",
@@ -5606,28 +5680,33 @@
             "description": "Email address of the user",
             "nullable": true,
             "maxLength": 254,
-            "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"
+            "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+            "x-omitempty": true
           },
           "user_name": {
             "type": "string",
             "description": "Display name of the user",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "user_provider": {
             "type": "string",
             "description": "OAuth/SAML provider for the user",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "user_provider_user_id": {
             "type": "string",
             "description": "Provider-specific user identifier",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "added_by_internal_uuid": {
             "type": "string",
             "format": "uuid",
             "description": "Internal UUID of the administrator who added this member",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "added_by_email": {
             "type": "string",
@@ -5635,7 +5714,8 @@
             "description": "Email of the administrator who added this member",
             "nullable": true,
             "maxLength": 254,
-            "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"
+            "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+            "x-omitempty": true
           },
           "added_at": {
             "type": "string",
@@ -5645,7 +5725,8 @@
           "notes": {
             "type": "string",
             "description": "Optional notes about this membership",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "subject_type": {
             "type": "string",
@@ -5660,12 +5741,14 @@
             "type": "string",
             "format": "uuid",
             "description": "Internal UUID of the member group (when subject_type is group)",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "member_group_name": {
             "type": "string",
             "description": "Display name of the member group (when subject_type is group)",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           }
         },
         "example": {
@@ -6109,7 +6192,8 @@
             "description": "Parent cell ID for nested nodes (null for top-level nodes)",
             "nullable": true,
             "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
-            "maxLength": 36
+            "maxLength": 36,
+            "x-omitempty": true
           },
           "children": {
             "type": "array",
@@ -6371,43 +6455,50 @@
             "example": "0AX4XfWiXY2BZ_example_auth_code",
             "nullable": true,
             "maxLength": 8192,
-            "pattern": "^[\\x20-\\x7E]+$"
+            "pattern": "^[\\x20-\\x7E]+$",
+            "x-omitempty": true
           },
           "client_id": {
             "type": "string",
             "description": "Client identifier (required for client_credentials grant)",
             "example": "tmi_cc_AbCdEf123456",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "client_secret": {
             "type": "string",
             "description": "Client secret (required for client_credentials grant)",
             "example": "secret_value",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "refresh_token": {
             "type": "string",
             "description": "Refresh token (required for refresh_token grant)",
             "example": "refresh_token_value",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "redirect_uri": {
             "type": "string",
             "description": "Redirect URI (required for authorization_code grant)",
             "nullable": true,
-            "example": "http://localhost:8079/callback"
+            "example": "http://localhost:8079/callback",
+            "x-omitempty": true
           },
           "code_verifier": {
             "type": "string",
             "description": "PKCE code verifier (required for authorization_code grant)",
             "nullable": true,
-            "example": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+            "example": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+            "x-omitempty": true
           },
           "state": {
             "type": "string",
             "description": "State parameter for CSRF protection",
             "nullable": true,
-            "example": "xyz123abc456"
+            "example": "xyz123abc456",
+            "x-omitempty": true
           }
         },
         "required": [
@@ -6433,7 +6524,8 @@
             "example": "access_token",
             "nullable": true,
             "maxLength": 1000,
-            "pattern": "^[^\\x00-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x1F]*$",
+            "x-omitempty": true
           }
         },
         "required": [
@@ -6486,7 +6578,8 @@
             "nullable": true,
             "description": "Maximum API requests per hour (optional)",
             "maximum": 600000,
-            "example": 10000
+            "example": 10000,
+            "x-omitempty": true
           }
         },
         "additionalProperties": false,
@@ -6665,21 +6758,24 @@
               "refresh_token"
             ],
             "nullable": true,
-            "example": "access_token"
+            "example": "access_token",
+            "x-omitempty": true
           },
           "client_id": {
             "type": "string",
             "description": "Client identifier for client credentials authentication (alternative to Bearer token)",
             "maxLength": 256,
             "nullable": true,
-            "example": "tmi_cc_abc123..."
+            "example": "tmi_cc_abc123...",
+            "x-omitempty": true
           },
           "client_secret": {
             "type": "string",
             "description": "Client secret (required if client_id is provided)",
             "maxLength": 256,
             "nullable": true,
-            "example": "secret123..."
+            "example": "secret123...",
+            "x-omitempty": true
           }
         },
         "required": [
@@ -7793,7 +7889,8 @@
             "format": "uuid",
             "description": "Optional link to existing threat model for re-reviews",
             "maxLength": 36,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "authorization": {
             "type": "array",
@@ -7807,7 +7904,8 @@
             "type": "object",
             "description": "Client-managed UI state for draft resumption (e.g., current page, scroll position). Cleared on submission.",
             "nullable": true,
-            "additionalProperties": true
+            "additionalProperties": true,
+            "x-omitempty": true
           },
           "survey_id": {
             "type": "string",
@@ -7824,7 +7922,8 @@
             "maxLength": 36,
             "nullable": true,
             "description": "Optional reference to the project this survey response belongs to. Setting a new value requires membership in the project's team (or administrator); otherwise, or if the project does not exist, the request fails with 403.",
-            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "x-omitempty": true
           }
         },
         "example": {
@@ -7918,7 +8017,8 @@
                 "description": "Notes from security reviewer when returning for revision",
                 "maxLength": 4096,
                 "nullable": true,
-                "readOnly": true
+                "readOnly": true,
+                "x-omitempty": true
               },
               "created_threat_model_id": {
                 "type": "string",
@@ -7926,7 +8026,8 @@
                 "description": "ID of threat model created from this response",
                 "maxLength": 36,
                 "nullable": true,
-                "readOnly": true
+                "readOnly": true,
+                "x-omitempty": true
               },
               "owner": {
                 "allOf": [
@@ -7937,7 +8038,8 @@
                 "description": "User who created the response",
                 "nullable": true,
                 "readOnly": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "created_at": {
                 "type": "string",
@@ -7962,7 +8064,8 @@
                 "maxLength": 32,
                 "nullable": true,
                 "readOnly": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "reviewed_at": {
                 "type": "string",
@@ -7971,7 +8074,8 @@
                 "maxLength": 32,
                 "nullable": true,
                 "readOnly": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "reviewed_by": {
                 "allOf": [
@@ -7982,7 +8086,8 @@
                 "description": "Security engineer who last reviewed the response",
                 "nullable": true,
                 "readOnly": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "survey_json": {
                 "type": "object",
@@ -7997,7 +8102,8 @@
                 },
                 "description": "Optional metadata key-value pairs",
                 "nullable": true,
-                "maxItems": 100
+                "maxItems": 100,
+                "x-omitempty": true
               },
               "created_by": {
                 "allOf": [
@@ -8008,7 +8114,8 @@
                 "description": "User who created the response",
                 "nullable": true,
                 "readOnly": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "version": {
                 "type": "integer",
@@ -8081,7 +8188,8 @@
             ],
             "description": "User who created the response",
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           },
           "created_at": {
             "type": "string",
@@ -8096,7 +8204,8 @@
             "description": "When the response was submitted",
             "maxLength": 32,
             "nullable": true,
-            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+            "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+            "x-omitempty": true
           },
           "modified_at": {
             "type": "string",
@@ -8246,7 +8355,8 @@
             "description": "Description of the survey and its purpose",
             "maxLength": 2048,
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "version": {
             "type": "string",
@@ -8269,7 +8379,8 @@
               "inactive",
               "archived"
             ],
-            "x-go-type": "string"
+            "x-go-type": "string",
+            "x-omitempty": true
           },
           "settings": {
             "$ref": "#/components/schemas/SurveySettings"
@@ -8452,7 +8563,8 @@
                 },
                 "description": "Optional metadata key-value pairs",
                 "nullable": true,
-                "maxItems": 100
+                "maxItems": 100,
+                "x-omitempty": true
               }
             }
           }
@@ -8657,7 +8769,8 @@
                 "description": "User who created this triage note",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "modified_at": {
                 "type": "string",
@@ -8676,7 +8789,8 @@
                 "description": "User who last modified this triage note",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               }
             }
           }
@@ -8732,7 +8846,8 @@
             "description": "User who created this triage note",
             "readOnly": true,
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           }
         },
         "additionalProperties": false,
@@ -8935,7 +9050,8 @@
             "description": "Resolved user details (read-only, populated by server)",
             "readOnly": true,
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           },
           "role": {
             "$ref": "#/components/schemas/TeamMemberRole"
@@ -8972,7 +9088,8 @@
             "description": "Resolved user details (read-only, populated by server)",
             "readOnly": true,
             "nullable": true,
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           },
           "role": {
             "$ref": "#/components/schemas/TeamMemberRole"
@@ -9063,7 +9180,8 @@
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
             "description": "Team description",
             "example": "Core platform infrastructure team",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "related_teams": {
             "type": "array",
@@ -9080,7 +9198,8 @@
             "maxLength": 1000,
             "description": "URL or reference to internal team page",
             "example": "https://wiki.example.com/teams/platform-engineering",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "email_address": {
             "type": "string",
@@ -9089,7 +9208,8 @@
             "description": "Team email address",
             "example": "platform-eng@example.com",
             "nullable": true,
-            "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$"
+            "pattern": "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+            "x-omitempty": true
           },
           "status": {
             "nullable": true,
@@ -9100,7 +9220,8 @@
             ],
             "description": "Team lifecycle status. Defaults to 'active' if not provided or set to null.",
             "example": "active",
-            "type": "string"
+            "type": "string",
+            "x-omitempty": true
           }
         }
       },
@@ -9130,7 +9251,8 @@
                 "description": "User who created the team",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "created_at": {
                 "type": "string",
@@ -9149,7 +9271,8 @@
                 "description": "User who last modified the team",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "modified_at": {
                 "type": "string",
@@ -9167,7 +9290,8 @@
                 ],
                 "description": "User who last reviewed the team",
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "reviewed_at": {
                 "type": "string",
@@ -9175,7 +9299,8 @@
                 "description": "Last review timestamp (RFC3339)",
                 "maxLength": 32,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "metadata": {
                 "type": "array",
@@ -9184,7 +9309,8 @@
                 },
                 "description": "Optional metadata key-value pairs",
                 "nullable": true,
-                "maxItems": 100
+                "maxItems": 100,
+                "x-omitempty": true
               },
               "notes": {
                 "type": "array",
@@ -9269,7 +9395,8 @@
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
             "description": "Team description",
             "example": "Core platform infrastructure team",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           }
         },
         "additionalProperties": false
@@ -9296,7 +9423,8 @@
           "description": {
             "type": "string",
             "maxLength": 2048,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "status": {
             "nullable": true,
@@ -9307,7 +9435,8 @@
             ],
             "description": "Team lifecycle status. Defaults to 'active' if not provided or set to null.",
             "example": "active",
-            "type": "string"
+            "type": "string",
+            "x-omitempty": true
           },
           "member_count": {
             "type": "integer",
@@ -9440,7 +9569,8 @@
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
             "description": "Project description",
             "example": "Migrate legacy API gateway to cloud-native architecture",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "team_id": {
             "type": "string",
@@ -9465,7 +9595,8 @@
             "maxLength": 1000,
             "description": "URL or reference to internal project page",
             "example": "https://wiki.example.com/projects/api-gateway",
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "status": {
             "nullable": true,
@@ -9476,7 +9607,8 @@
             ],
             "description": "Project lifecycle status. Defaults to 'active' if not provided or set to null.",
             "example": "active",
-            "type": "string"
+            "type": "string",
+            "x-omitempty": true
           }
         }
       },
@@ -9506,7 +9638,8 @@
                 "description": "The team this project belongs to (resolved)",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "created_by": {
                 "allOf": [
@@ -9517,7 +9650,8 @@
                 "description": "User who created the project",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "created_at": {
                 "type": "string",
@@ -9536,7 +9670,8 @@
                 "description": "User who last modified the project",
                 "readOnly": true,
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "modified_at": {
                 "type": "string",
@@ -9554,7 +9689,8 @@
                 ],
                 "description": "User who last reviewed the project",
                 "nullable": true,
-                "type": "object"
+                "type": "object",
+                "x-omitempty": true
               },
               "reviewed_at": {
                 "type": "string",
@@ -9562,7 +9698,8 @@
                 "description": "Last review timestamp (RFC3339)",
                 "maxLength": 32,
                 "nullable": true,
-                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$"
+                "pattern": "^[0-9]*-[0-9]*-[0-9]*T[0-9]*:[0-9]*:[0-9]*(\\.[0-9]*)?(Z|[+-][0-9]*:[0-9]*)$",
+                "x-omitempty": true
               },
               "metadata": {
                 "type": "array",
@@ -9571,7 +9708,8 @@
                 },
                 "description": "Optional metadata key-value pairs",
                 "nullable": true,
-                "maxItems": 100
+                "maxItems": 100,
+                "x-omitempty": true
               },
               "notes": {
                 "type": "array",
@@ -9635,7 +9773,8 @@
           "description": {
             "type": "string",
             "maxLength": 2048,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           },
           "status": {
             "nullable": true,
@@ -9646,7 +9785,8 @@
             ],
             "description": "Project lifecycle status.",
             "example": "active",
-            "type": "string"
+            "type": "string",
+            "x-omitempty": true
           },
           "team_id": {
             "type": "string",
@@ -9853,7 +9993,8 @@
           "version": {
             "type": "integer",
             "nullable": true,
-            "description": "Version number. Null if the version snapshot has been pruned and rollback is no longer available."
+            "description": "Version number. Null if the version snapshot has been pruned and rollback is no longer available.",
+            "x-omitempty": true
           },
           "change_type": {
             "type": "string",
@@ -9873,7 +10014,8 @@
           "change_summary": {
             "type": "string",
             "nullable": true,
-            "description": "Human-readable summary of what changed"
+            "description": "Human-readable summary of what changed",
+            "x-omitempty": true
           },
           "created_at": {
             "type": "string",
@@ -10015,12 +10157,14 @@
           "next_cursor": {
             "type": "string",
             "nullable": true,
-            "description": "Cursor for the next (older) page; absent or null when exhausted."
+            "description": "Cursor for the next (older) page; absent or null when exhausted.",
+            "x-omitempty": true
           },
           "prev_cursor": {
             "type": "string",
             "nullable": true,
-            "description": "Cursor for the previous (newer) page; absent or null when at the newest end."
+            "description": "Cursor for the previous (newer) page; absent or null when at the newest end.",
+            "x-omitempty": true
           }
         },
         "example": {
@@ -10417,7 +10561,8 @@
             "maxLength": 2048,
             "nullable": true,
             "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
-            "example": "Notes from the quarterly security review meeting"
+            "example": "Notes from the quarterly security review meeting",
+            "x-omitempty": true
           },
           "timmy_enabled": {
             "type": "boolean",
@@ -10566,7 +10711,8 @@
             "description": "Description of note purpose or context",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "timmy_enabled": {
             "type": "boolean",
@@ -10632,7 +10778,8 @@
             "description": "Description of note purpose or context",
             "maxLength": 2048,
             "nullable": true,
-            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$"
+            "pattern": "^[^\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]*$",
+            "x-omitempty": true
           },
           "timmy_enabled": {
             "type": "boolean",
@@ -11344,7 +11491,8 @@
             ],
             "nullable": true,
             "description": "Code embedding config. Null if not configured.",
-            "type": "object"
+            "type": "object",
+            "x-omitempty": true
           }
         },
         "description": "Aggregate embedding configuration for a threat model, holding separate provider configs for text and optionally code embeddings."
@@ -11637,7 +11785,8 @@
             "type": "string",
             "nullable": true,
             "maxLength": 512,
-            "description": "Raw error text; populated only when reason_code is 'other'"
+            "description": "Raw error text; populated only when reason_code is 'other'",
+            "x-omitempty": true
           },
           "remediations": {
             "type": "array",
@@ -12057,17 +12206,20 @@
           "old_value_redacted": {
             "type": "string",
             "nullable": true,
-            "description": "Previous value, redacted at write time."
+            "description": "Previous value, redacted at write time.",
+            "x-omitempty": true
           },
           "new_value_redacted": {
             "type": "string",
             "nullable": true,
-            "description": "New value, redacted at write time."
+            "description": "New value, redacted at write time.",
+            "x-omitempty": true
           },
           "change_summary": {
             "type": "string",
             "nullable": true,
-            "description": "Human-readable change summary."
+            "description": "Human-readable change summary.",
+            "x-omitempty": true
           },
           "created_at": {
             "type": "string",
@@ -12102,12 +12254,14 @@
           "next_cursor": {
             "type": "string",
             "nullable": true,
-            "description": "Cursor for the next page; absent or null when exhausted."
+            "description": "Cursor for the next page; absent or null when exhausted.",
+            "x-omitempty": true
           },
           "prev_cursor": {
             "type": "string",
             "nullable": true,
-            "description": "Cursor for the previous (newer) page; absent or null when at the newest end."
+            "description": "Cursor for the previous (newer) page; absent or null when at the newest end.",
+            "x-omitempty": true
           }
         }
       },
@@ -12137,12 +12291,14 @@
           "next_cursor": {
             "type": "string",
             "nullable": true,
-            "description": "Cursor for the next page; absent or null when exhausted."
+            "description": "Cursor for the next page; absent or null when exhausted.",
+            "x-omitempty": true
           },
           "prev_cursor": {
             "type": "string",
             "nullable": true,
-            "description": "Cursor for the previous (newer) page; absent or null when at the newest end."
+            "description": "Cursor for the previous (newer) page; absent or null when at the newest end.",
+            "x-omitempty": true
           }
         }
       },
@@ -12186,7 +12342,8 @@
             "type": "string",
             "format": "date-time",
             "nullable": true,
-            "description": "When this identity was last used to sign in"
+            "description": "When this identity was last used to sign in",
+            "x-omitempty": true
           }
         }
       },
@@ -12381,6 +12538,15 @@
                 "maxLength": 36,
                 "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
                 "description": "Unique identifier of the repository to update (required for bulk updates)"
+              },
+              "name": {
+                "type": "string",
+                "description": "Name for the source code reference",
+                "maxLength": 256,
+                "pattern": "^[^<>\"'&]*$",
+                "minLength": 1,
+                "x-omitempty": false,
+                "nullable": true
               }
             },
             "required": [
@@ -12599,7 +12765,8 @@
               }
             },
             "additionalProperties": false,
-            "nullable": true
+            "nullable": true,
+            "x-omitempty": true
           }
         },
         "required": [
@@ -16313,7 +16480,8 @@
                     "example": "0AX4XfWiXY2BZ_example_auth_code_from_google",
                     "pattern": "^[\\x20-\\x7E]+$",
                     "maxLength": 8192,
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   },
                   "state": {
                     "type": "string",
@@ -16321,7 +16489,8 @@
                     "example": "random_state_value_abc123",
                     "pattern": "^[a-zA-Z0-9_=-]*$",
                     "maxLength": 256,
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   },
                   "redirect_uri": {
                     "type": "string",
@@ -16330,7 +16499,8 @@
                     "example": "https://your-web-app.com/oauth2/callback",
                     "pattern": "^\\s*https?:\\/\\/[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?(\\/[^\\s]*)?\\s*$",
                     "maxLength": 1000,
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   },
                   "code_verifier": {
                     "type": "string",
@@ -16339,25 +16509,29 @@
                     "pattern": "^[A-Za-z0-9\\-._~]+$",
                     "minLength": 43,
                     "maxLength": 128,
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   },
                   "client_id": {
                     "type": "string",
                     "description": "Client identifier (required for client_credentials grant)",
                     "example": "tmi_cc_AbCdEf123456",
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   },
                   "client_secret": {
                     "type": "string",
                     "description": "Client secret (required for client_credentials grant)",
                     "example": "secret_value",
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   },
                   "refresh_token": {
                     "type": "string",
                     "description": "Refresh token (required for refresh_token grant)",
                     "example": "refresh_token_value",
-                    "nullable": true
+                    "nullable": true,
+                    "x-omitempty": true
                   }
                 },
                 "required": [
