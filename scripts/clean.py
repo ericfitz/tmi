@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from tmi_common import (  # noqa: E402
+from tmi_common import (
     add_verbosity_args,
     apply_verbosity,
     get_project_root,
@@ -25,6 +25,7 @@ from tmi_common import (  # noqa: E402
     log_success,
     run_cmd,
 )
+
 # ---------------------------------------------------------------------------
 # Subcommand implementations
 # ---------------------------------------------------------------------------
@@ -60,7 +61,7 @@ def clean_files() -> None:
     """Remove log files and wstest logs.
 
     CATS results are deliberately NOT touched here. The test-api-fuzzing plugin owns the
-    run lifecycle under `test/results/cats/`: it writes per-run databases named
+    run lifecycle under `.local/cats/results/`: it writes per-run databases named
     `cats-results-<run_id>.db`, maintains the `latest.db` symlink, and prunes
     old runs itself via `keep_runs` while explicitly protecting whatever
     `latest.db` points at (see `prune_run_dbs` in the plugin's
