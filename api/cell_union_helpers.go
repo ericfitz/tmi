@@ -4,7 +4,7 @@ import "encoding/json"
 
 // SafeFromNode updates a DfdDiagram_Cells_Item with a Node while preserving
 // the node's actual shape value. The generated FromNode() currently marshals
-// the value as given, because oapi-codegen v2.7.1 assigns the discriminator in
+// the value as given, because oapi-codegen v2.9.0 assigns the discriminator in
 // From<Variant>/Merge<Variant> only when the discriminator mapping has exactly
 // one entry per oneOf member (union.tmpl). Here cells.items has 2 members and 6
 // mapping entries, so nothing is assigned. Collapsing Node's five shape entries

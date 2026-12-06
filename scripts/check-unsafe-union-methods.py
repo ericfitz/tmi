@@ -7,7 +7,7 @@
 
 The generated FromNode, MergeNode, FromMinimalNode, and MergeMinimalNode methods
 in api/api.go currently marshal the value as given, but that is incidental:
-oapi-codegen v2.7.1 assigns the discriminator in From<Variant>/Merge<Variant>
+oapi-codegen v2.9.0 assigns the discriminator in From<Variant>/Merge<Variant>
 only when the discriminator mapping has exactly one entry per oneOf member. Here
 cells.items has 2 members and 6 mapping entries, so nothing is assigned;
 collapsing Node's five shape entries to one would make the union qualify and
