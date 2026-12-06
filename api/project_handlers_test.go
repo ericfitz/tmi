@@ -3,10 +3,12 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
 	"github.com/ericfitz/tmi/api/models"
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -579,6 +581,27 @@ func TestDeleteProject(t *testing.T) {
 		server.DeleteProject(c, projectUUID)
 
 		assert.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	// A threat model linked after the delete's in-transaction count trips the
+	// FK instead of ErrProjectHasThreatModels; it is the same conflict (#1269).
+	t.Run("conflict - foreign key from concurrent threat model link", func(t *testing.T) {
+		projectStore := newMockProjectStore()
+		projectStore.teamID = testTeamID
+		projectStore.deleteErr = fmt.Errorf("delete project: %w", dberrors.ErrForeignKey)
+		saveTeamProjectStores(t, nil, projectStore)
+
+		db := setupTestTeamAuthDB(t)
+		seedTeamAuthData(t, db, testTeamID, testUserUUID)
+		seedProjectAuthData(t, db, testProjectID, testTeamID)
+
+		projectUUID, _ := uuid.Parse(testProjectID)
+		c, w := CreateTestGinContext("DELETE", "/projects/"+testProjectID)
+		TestUsers.Owner.SetContext(c)
+
+		server.DeleteProject(c, projectUUID)
+
+		assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
 	})
 
 	t.Run("unauthenticated", func(t *testing.T) {

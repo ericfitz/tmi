@@ -2914,6 +2914,14 @@
             "type": "boolean",
             "description": "If true, threat model is marked as confidential. Can only be set at creation.",
             "default": false
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "maxLength": 36,
+            "nullable": true,
+            "description": "Optional reference to the project this threat model belongs to. PUT replaces it: omitting it or sending null unlinks the threat model from its project.",
+            "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           }
         },
         "required": [

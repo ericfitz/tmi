@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -436,6 +437,13 @@ func (s *Server) DeleteProject(c *gin.Context, projectId openapi_types.UUID) {
 		logger.Error("Failed to delete project: %v", err)
 		if errors.Is(err, ErrProjectHasThreatModels) {
 			HandleRequestError(c, ConflictError(err.Error()))
+			return
+		}
+		// A threat model linked to the project after the in-transaction
+		// count (a concurrent POST, PUT or PATCH) trips the FK instead:
+		// same conflict, same answer.
+		if errors.Is(err, dberrors.ErrForeignKey) {
+			HandleRequestError(c, ConflictError(ErrProjectHasThreatModels.Error()))
 			return
 		}
 		HandleRequestError(c, StoreErrorToRequestError(err, "Project not found", "Failed to delete project"))

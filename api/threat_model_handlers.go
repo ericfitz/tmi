@@ -131,6 +131,7 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		SecurityReviewer     *User           `json:"security_reviewer,omitempty"`
 		Metadata             *[]Metadata     `json:"metadata,omitempty"`
 		Authorization        []Authorization `json:"authorization,omitempty"`
+		ProjectId            *string         `json:"project_id,omitempty"`
 	}
 
 	// Parse and validate request body with prohibited field checking
@@ -235,6 +236,12 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		return
 	}
 
+	projectID, err := ParseOptionalBodyUUID("project_id", request.ProjectId)
+	if err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+
 	tm := ThreatModel{
 		Name:                 request.Name,
 		Description:          request.Description,
@@ -249,6 +256,7 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		Authorization:        &authorizations,
 		Metadata:             metadata,
 		Threats:              &threatIDs,
+		ProjectId:            projectID,
 	}
 
 	// Auto-add security reviewer to authorization with owner role if set
@@ -325,7 +333,7 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 			}
 			slogging.Get().WithContext(c).Warn("Foreign key constraint violation creating threat model for user %s - request references a non-existent entity; owner=%s/%s, authorization_subjects=%v",
 				user.Email, tm.Owner.Provider, tm.Owner.ProviderId, subjects)
-			HandleRequestError(c, InvalidInputError("The request references an entity that does not exist. Check the authorization subjects and owner reference for IDs that have not been created yet."))
+			HandleRequestError(c, InvalidInputError("The request references an entity that does not exist. Check project_id, the authorization subjects and the owner reference for IDs that have not been created yet."))
 			return
 		}
 
@@ -395,6 +403,9 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 		IssueUri             *string         `json:"issue_uri,omitempty"`
 		Authorization        []Authorization `json:"authorization,omitempty"`
 		Metadata             *[]Metadata     `json:"metadata,omitempty"`
+		// ProjectId is replaced like any other optional field: omitted,
+		// null or "" unlinks the threat model from its project (#1269).
+		ProjectId *string `json:"project_id,omitempty"`
 		// Version is the optimistic-locking expected version (T14 / #385).
 		// Header If-Match takes precedence; this is a fallback for clients
 		// that cannot easily set headers.
@@ -481,6 +492,12 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 		return
 	}
 
+	projectID, err := ParseOptionalBodyUUID("project_id", request.ProjectId)
+	if err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+
 	// Build full threat model from request (PUT = full replacement)
 	updatedTM := ThreatModel{
 		Id:                   &uuid,
@@ -493,6 +510,7 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 		IsConfidential:       tm.IsConfidential,      // Immutable after creation
 		Authorization:        &request.Authorization, // nil means cleared
 		Metadata:             request.Metadata,       // nil means cleared
+		ProjectId:            projectID,              // nil means cleared (#1269)
 		// Preserve server-controlled fields
 		CreatedAt:  tm.CreatedAt,
 		ModifiedAt: func() *time.Time { now := time.Now().UTC().Truncate(time.Microsecond); return &now }(),

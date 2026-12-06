@@ -85,3 +85,7 @@ For read-only fields in the body: reject (chosen), ignore (round-trip friendly b
 ## Audit
 
 The audit of every write endpoint against rules 1 to 16 is tracked in the issue. Each deviation found is filed as its own issue that references the tracking issue.
+
+### Applied decisions
+
+- **Threat model `project_id` (#1269).** It belongs in `ThreatModelInput`, so POST sets it and PUT replaces it under rule 5: omitted, `null` or `""` unlinks the threat model from its project, and PATCH `/project_id` is unchanged. It is not a rule 8 child collection and not a rule 5 exception. **(human decision, Eric 2026-12-05; option A "Add to input")**

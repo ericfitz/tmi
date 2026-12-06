@@ -184,6 +184,68 @@ func TestThreatModelCRUD(t *testing.T) {
 		t.Logf("✓ Patched threat model: %s", threatModelID)
 	})
 
+	// #1269: PUT dropped project_id and stored null on every call. It is now
+	// part of ThreatModelInput, so PUT replaces it like any optional field.
+	t.Run("UpdateThreatModel_ProjectID", func(t *testing.T) {
+		teamResp, err := client.Do(framework.Request{Method: "POST", Path: "/teams", Body: framework.NewTeamFixture().
+			WithName(framework.UniqueName("TM Project Team")).WithStatus("active")})
+		framework.AssertNoError(t, err, "Failed to create team")
+		framework.AssertStatusCreated(t, teamResp)
+		teamID := framework.ExtractID(t, teamResp, "id")
+		projResp, err := client.Do(framework.Request{Method: "POST", Path: "/projects", Body: framework.NewProjectFixture(teamID).
+			WithName(framework.UniqueName("TM Project")).WithStatus("active")})
+		framework.AssertNoError(t, err, "Failed to create project")
+		framework.AssertStatusCreated(t, projResp)
+		projectID := framework.ExtractID(t, projResp, "id")
+
+		put := func(body map[string]interface{}) *framework.Response {
+			resp, err := client.Do(framework.Request{Method: "PUT", Path: "/threat_models/" + threatModelID, Body: body})
+			framework.AssertNoError(t, err, "PUT failed")
+			return resp
+		}
+		getProjectID := func() *string {
+			resp, err := client.Do(framework.Request{Method: "GET", Path: "/threat_models/" + threatModelID})
+			framework.AssertNoError(t, err, "GET failed")
+			framework.AssertStatusOK(t, resp)
+			var got struct {
+				ProjectID *string `json:"project_id"`
+			}
+			framework.AssertNoError(t, json.Unmarshal(resp.Body, &got), "Failed to parse threat model")
+			return got.ProjectID
+		}
+		// Unlink before deleting the project, so the cleanup never trips the FK.
+		t.Cleanup(func() {
+			_, _ = client.Do(framework.Request{Method: "PUT", Path: "/threat_models/" + threatModelID,
+				Body: map[string]interface{}{"name": "Updated Threat Model"}})
+			_, _ = client.Do(framework.Request{Method: "DELETE", Path: "/projects/" + projectID})
+			_, _ = client.Do(framework.Request{Method: "DELETE", Path: "/teams/" + teamID})
+		})
+
+		resp := put(map[string]interface{}{"name": "Updated Threat Model", "project_id": projectID})
+		framework.AssertStatusOK(t, resp)
+		framework.AssertJSONField(t, resp, "project_id", projectID)
+
+		// A second PUT that still sends it keeps it.
+		resp = put(map[string]interface{}{"name": "Updated Threat Model", "description": "Patched via PATCH operation", "project_id": projectID})
+		framework.AssertStatusOK(t, resp)
+		if got := getProjectID(); got == nil || *got != projectID {
+			t.Errorf("project_id not kept by PUT: got %v, want %q", got, projectID)
+		}
+
+		// A project that does not exist is the client's error, not a 500.
+		resp = put(map[string]interface{}{"name": "Updated Threat Model", "project_id": "00000000-0000-4000-8000-000000000000"})
+		if resp.StatusCode != 400 {
+			t.Errorf("nonexistent project_id: got %d, want 400 (%s)", resp.StatusCode, resp.Body)
+		}
+
+		// Omitting it unlinks the threat model (rule 5: PUT replaces).
+		resp = put(map[string]interface{}{"name": "Updated Threat Model", "description": "Patched via PATCH operation"})
+		framework.AssertStatusOK(t, resp)
+		if got := getProjectID(); got != nil {
+			t.Errorf("project_id not cleared by a PUT that omits it: got %q", *got)
+		}
+	})
+
 	t.Run("CreateThreat", func(t *testing.T) {
 		threatFixture := map[string]interface{}{
 			"name":        "SQL Injection",
