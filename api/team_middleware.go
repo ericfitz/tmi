@@ -196,16 +196,24 @@ func projectLinkForbidden() *RequestError {
 // CanLinkProject reports whether the caller may link a resource to projectID:
 // the same rule as every /projects/* route (a member of the project's team, or
 // an administrator). A missing project, or a request with no internal user
-// UUID, is false; only a database failure is an error.
+// UUID, is false; only a database failure is an error. The project is looked
+// up before the administrator check (which IsProjectTeamMemberOrAdmin runs
+// first), so a missing project is refused for administrators too, instead of
+// reaching the write and failing on the foreign key.
 func CanLinkProject(c *gin.Context, projectID uuid.UUID) (bool, error) {
 	userUUID := c.GetString("userInternalUUID")
 	if userUUID == "" {
 		return false, nil
 	}
-	ok, err := IsProjectTeamMemberOrAdmin(c.Request.Context(), projectID.String(), userUUID, c)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	ctx := c.Request.Context()
+	teamID, err := GetProjectTeamID(ctx, projectID.String())
+	if errors.Is(err, dberrors.ErrNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
+	if err != nil {
+		return false, dberrors.Classify(err)
+	}
+	ok, err := IsTeamMemberOrAdmin(ctx, teamID, userUUID, c)
 	if err != nil {
 		return false, dberrors.Classify(err)
 	}

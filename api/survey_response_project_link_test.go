@@ -41,6 +41,7 @@ func TestValidateProjectLink(t *testing.T) {
 		{"member may not link a foreign project", member, pid(foreignProjectID), pid(linkProjectID), http.StatusForbidden},
 		{"missing project looks the same as a foreign one", member, pid(missingProjectID), nil, http.StatusForbidden},
 		{"admin may link any project", admin, pid(foreignProjectID), nil, 0},
+		{"admin may not link a missing project", admin, pid(missingProjectID), nil, http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
