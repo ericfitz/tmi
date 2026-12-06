@@ -119,6 +119,14 @@ class TestDdBaseImages(unittest.TestCase):
             text = (_DEV_DIR / manifest / "postgres.yml").read_text()
             self.assertNotIn("postgres:latest", text, manifest)
 
+    def test_dependabot_ignores_chainguard_postgres(self):
+        # cgr.dev/chainguard/postgres publishes only :latest, so a Dependabot
+        # digest bump follows the newest major: #1293 moved Dockerfile.postgres
+        # from PG 18.6 to 19.0, which cannot open PG18 data (#1305).
+        text = (_REPO_ROOT / ".github" / "dependabot.yml").read_text()
+        docker_block = text.split('package-ecosystem: "docker"', 1)[1].split("package-ecosystem:", 1)[0]
+        self.assertRegex(docker_block, r'dependency-name:\s*"chainguard/postgres"')
+
     def test_redis_ref_matches_shared_manifest(self):
         text = (_DEV_DIR / "redis.yml").read_text()
         self.assertIn("cgr.dev/chainguard/redis:latest", deploy.DD_BASE_IMAGES)
