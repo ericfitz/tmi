@@ -244,6 +244,8 @@ class TestPortListeners(unittest.TestCase):
         # short command name would be "kubectl") while python actually binds
         # the port and holds it open, standing in for a real
         # `kubectl ... port-forward ...` child without needing a live cluster.
+        # `exec -a` is a bash builtin option: POSIX sh (dash on Linux CI) fails
+        # with "exec: -a: not found", so this must run under bash, not sh.
         script = (
             f"import socket,time,sys\n"
             f"s=socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
@@ -253,7 +255,7 @@ class TestPortListeners(unittest.TestCase):
             f"time.sleep(10)\n"
         )
         proc = subprocess.Popen(
-            ["sh", "-c", f'exec -a kubectl "$0" -c "$1" -- port-forward svc/fake {port}:{port}',
+            ["bash", "-c", f'exec -a kubectl "$0" -c "$1" -- port-forward svc/fake {port}:{port}',
              sys.executable, script],
         )
         try:
