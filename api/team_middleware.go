@@ -10,6 +10,7 @@ import (
 	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -183,4 +184,61 @@ func GetProjectTeamID(ctx context.Context, projectID string) (string, error) {
 	}
 
 	return string(project.TeamID), nil
+}
+
+// projectLinkForbidden is the single answer for a project link the caller may
+// not make. A project that does not exist gets the same answer as one the
+// caller cannot access, so the check is not an existence oracle.
+func projectLinkForbidden() *RequestError {
+	return ForbiddenError("project_id must reference a project whose team you belong to")
+}
+
+// CanLinkProject reports whether the caller may link a resource to projectID:
+// the same rule as every /projects/* route (a member of the project's team, or
+// an administrator). A missing project, or a request with no internal user
+// UUID, is false; only a database failure is an error. The project is looked
+// up before the administrator check (which IsProjectTeamMemberOrAdmin runs
+// first), so a missing project is refused for administrators too, instead of
+// reaching the write and failing on the foreign key.
+func CanLinkProject(c *gin.Context, projectID uuid.UUID) (bool, error) {
+	userUUID := c.GetString("userInternalUUID")
+	if userUUID == "" {
+		return false, nil
+	}
+	ctx := c.Request.Context()
+	teamID, err := GetProjectTeamID(ctx, projectID.String())
+	if errors.Is(err, dberrors.ErrNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, dberrors.Classify(err)
+	}
+	ok, err := IsTeamMemberOrAdmin(ctx, teamID, userUUID, c)
+	if err != nil {
+		return false, dberrors.Classify(err)
+	}
+	return ok, nil
+}
+
+// ValidateProjectLink is the one check every write path that sets a
+// project_id runs: threat model POST/PUT/PATCH and survey response intake
+// POST/PUT/PATCH and triage PATCH. Clearing the link (requested nil) and
+// keeping the stored value need no project access, so a writer who is not on
+// the project's team can still edit a resource someone else linked. Any other
+// value requires CanLinkProject; otherwise the result is a 403.
+func ValidateProjectLink(c *gin.Context, requested, stored *uuid.UUID) error {
+	if requested == nil {
+		return nil
+	}
+	if stored != nil && *stored == *requested {
+		return nil
+	}
+	ok, err := CanLinkProject(c, *requested)
+	if err != nil {
+		return StoreErrorToRequestError(err, "Project not found", "Failed to check project access")
+	}
+	if !ok {
+		return projectLinkForbidden()
+	}
+	return nil
 }

@@ -276,7 +276,7 @@ func TestCreateThreatModelFromResponse_DefaultStatus(t *testing.T) {
 		Owner:    &owner,
 	}
 
-	createdTM, err := createThreatModelFromResponse(t.Context(), response, nil)
+	createdTM, err := createThreatModelFromResponse(t.Context(), response, nil, true)
 	assert.NoError(t, err)
 	assert.NotNil(t, createdTM)
 	assert.NotNil(t, createdTM.Status, "status should not be nil for survey-created threat models")
@@ -333,7 +333,7 @@ func TestCreateThreatModelFromResponse_NilReviewerLeavesUnset(t *testing.T) {
 		ReviewedBy: &reviewer,
 	}
 
-	createdTM, err := createThreatModelFromResponse(t.Context(), response, nil)
+	createdTM, err := createThreatModelFromResponse(t.Context(), response, nil, true)
 	assert.NoError(t, err)
 	assert.NotNil(t, createdTM)
 	assert.Nil(t, createdTM.SecurityReviewer, "a nil reviewer leaves security_reviewer unset; ReviewedBy is never used")
