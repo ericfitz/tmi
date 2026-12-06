@@ -700,6 +700,7 @@ verify: ## Done gate: everything CI runs (build, typecheck, lint, all build tags
 	bash scripts/check-nested-modules_test.sh
 	bash scripts/check-nested-modules.sh
 	bash scripts/deploy-aws_cidr_test.sh
+	$(MAKE) test-dev-scripts
 	@echo "verify: OK"
 clean: clean-everything
 dev: dev-up

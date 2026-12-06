@@ -83,6 +83,14 @@ jobs:
       - name: Self-test deploy-aws EKS allowlist CIDR resolution
         run: bash scripts/deploy-aws_cidr_test.sh
 
+      # Keeps image pins in Dockerfile.postgres, deploy.py and the dev
+      # manifests in sync, so a single-file bump fails the PR (#1305).
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Dev-environment script tests
+        run: make test-dev-scripts
+
   test:
     name: Unit Tests
     runs-on: ubuntu-latest
