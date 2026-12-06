@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -436,6 +437,12 @@ func (s *Server) DeleteProject(c *gin.Context, projectId openapi_types.UUID) {
 		logger.Error("Failed to delete project: %v", err)
 		if errors.Is(err, ErrProjectHasThreatModels) {
 			HandleRequestError(c, ConflictError(err.Error()))
+			return
+		}
+		// Any other row still referencing the project trips the FK: a survey
+		// response, or a threat model linked after the in-transaction count.
+		if errors.Is(err, dberrors.ErrForeignKey) {
+			HandleRequestError(c, ConflictError("cannot delete project: other records, such as threat models or survey responses, still reference it"))
 			return
 		}
 		HandleRequestError(c, StoreErrorToRequestError(err, "Project not found", "Failed to delete project"))

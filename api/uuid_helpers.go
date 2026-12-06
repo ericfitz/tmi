@@ -59,3 +59,18 @@ func ExtractOptionalUUID(c *gin.Context, paramName string) (uuid.UUID, error) {
 
 	return parsedID, nil
 }
+
+// ParseOptionalBodyUUID parses an optional UUID request-body field. nil and ""
+// both mean unset (the spec patterns for such fields allow ""), so either
+// returns nil; anything else must be a valid UUID or the result is a 400 that
+// names the field.
+func ParseOptionalBodyUUID(field string, value *string) (*uuid.UUID, error) {
+	if value == nil || *value == "" {
+		return nil, nil
+	}
+	parsed, err := uuid.Parse(*value)
+	if err != nil {
+		return nil, InvalidInputError(field + " must be a valid UUID")
+	}
+	return &parsed, nil
+}

@@ -274,10 +274,11 @@ func TestSurveyResponseWorkflow(t *testing.T) {
 			t.Errorf("project_id not stored: got %q, want %q", got.ProjectID, projectID)
 		}
 
-		// A project that does not exist is the client's error, not a 500.
+		// A project that does not exist gets the same 403 as one the caller
+		// cannot access, so the link check is not an existence oracle (#1269).
 		resp = put(map[string]interface{}{"survey_id": surveyID, "project_id": "00000000-0000-4000-8000-000000000000"})
-		if resp.StatusCode != 400 {
-			t.Errorf("nonexistent project_id: got %d, want 400 (%s)", resp.StatusCode, resp.Body)
+		if resp.StatusCode != 403 {
+			t.Errorf("nonexistent project_id: got %d, want 403 (%s)", resp.StatusCode, resp.Body)
 		}
 
 		// PUT replaces: omitting both clears them (and frees the project for cleanup).
