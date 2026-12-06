@@ -631,6 +631,10 @@ class TestRewriteDbHostForIncluster(unittest.TestCase):
         src = 'url: "postgres://u:p@db.example.com:5432/db"'
         self.assertEqual(deploy.rewrite_db_host_for_incluster(src), src)
 
+    @unittest.skipUnless(
+        (_REPO_ROOT / "config-development.yml").exists(),
+        "config-development.yml is a gitignored developer-local file; absent in CI (#1305)",
+    )
     def test_config_development_yml_uses_localhost(self):
         """The on-disk dev config must keep localhost so host tools work."""
         cfg = (_REPO_ROOT / "config-development.yml").read_text()
