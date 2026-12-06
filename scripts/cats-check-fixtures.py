@@ -216,7 +216,7 @@ def main() -> int:
         print("cats-check-fixtures: no --server and no CATS_SERVER; skipping", file=sys.stderr)
         return 0
 
-    results_dir = Path(os.environ.get("CATS_RESULTS_DIR", "test/results/cats"))
+    results_dir = Path(os.environ.get("CATS_RESULTS_DIR", ".local/cats/results"))
     manifest = Path(args.fixtures or results_dir / "cats-fixtures.json")
     targets: list[tuple[str, str]]
     if manifest.is_file():

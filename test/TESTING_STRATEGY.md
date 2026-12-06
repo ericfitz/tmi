@@ -97,7 +97,7 @@ test/
 
 - Security fuzzing configuration
 - Run via: `make cats-fuzz`
-- Output: `test/results/cats/cats-results-<run_id>.db` plus a `latest.db` symlink, and
+- Output: `.local/cats/results/cats-results-<run_id>.db` plus a `latest.db` symlink, and
   HTML reports from `make cats-report`. The test-api-fuzzing plugin owns this directory and prunes
   it via `keep_runs`; do not add it to any clean target.
 
@@ -184,7 +184,7 @@ test/
 
 ### Phase 4: Test Output Consolidation
 
-1. Update CATS scripts → `test/results/cats/`
+1. Update CATS scripts → `.local/cats/results/`
 2. Update newman scripts → `test/outputs/newman/` (if kept)
 3. Update coverage reports → `test/outputs/unit/`
 4. Update security reports → `test/outputs/security/`

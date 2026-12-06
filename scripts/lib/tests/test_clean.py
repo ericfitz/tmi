@@ -9,14 +9,14 @@ campaign corpora:
 
   * It cleaned `test/outputs/cats` with a preserve-list naming the
     pre-migration single database (`cats-results.db`). After the test-api-fuzzing plugin
-    moved results to `test/results/cats/` with per-run
+    moved results to `.local/cats/results/` with per-run
     `cats-results-<run_id>.db` files, "fixing" that path would have made the
     preserve-list match nothing and deleted every run.
   * It ran `pkill -f cats`, a bare substring match that hits the plugin's own
     path, any unrelated process whose command line contains "cats", and
     potentially the invoking shell.
 
-The plugin owns `test/results/cats/`: it prunes via `keep_runs` and explicitly
+The plugin owns `.local/cats/results/`: it prunes via `keep_runs` and explicitly
 protects whatever `latest.db` points at. A second retention policy in tmi races
 that one, and each campaign costs ~40 minutes to reproduce.
 """
@@ -46,7 +46,7 @@ class CleanFilesTestCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
 
         # A CATS results directory shaped the way the plugin writes it.
-        self.cats = self.root / "test" / "results" / "cats"
+        self.cats = self.root / ".local" / "cats" / "results"
         self.cats.mkdir(parents=True)
         self.run_db = self.cats / "cats-results-20260728T062255Z.db"
         self.run_db.write_text("campaign corpus")

@@ -52,7 +52,7 @@ hook commands the plugin shells out to, per `.local/cats/config.yaml`:
 - **`cats-prep.py`** - `pre_run` hook: clears Redis rate-limit keys and runs preflight checks before a fuzzing run
 - **`cats-check-fixtures.py`** - `post_run` hook: reports which seeded fixtures the campaign destroyed, so a run whose nested coverage was truncated says so instead of looking clean (#608)
 
-Campaign results live under `test/results/cats/`, which the plugin owns: it writes
+Campaign results live under `.local/cats/results/`, which the plugin owns: it writes
 per-run `cats-results-<run_id>.db`, maintains the `latest.db` symlink, and prunes old
 runs via `keep_runs`. Do not add cleanup of that directory to `clean.py` or the make
 clean targets — a second retention policy races the plugin's and destroys corpora.
