@@ -25,7 +25,7 @@ func TestUpdateIntakeSurveyResponse_StoresUIStateAndProjectID(t *testing.T) {
 	surveyID := uuid.New()
 	responseID := seedSurveyResponse(respStore, surveyID, ResponseStatusDraft, TestUsers.Owner.InternalUUID)
 	respStore.accessMap[respStore.accessKey(responseID, TestUsers.Owner.InternalUUID)] = AuthorizationRoleOwner
-	projectID := uuid.New()
+	projectID := seedOwnerProjectLink(t)
 
 	bodyBytes, err := json.Marshal(map[string]any{
 		"survey_id":  surveyID.String(),
@@ -58,7 +58,7 @@ func TestCreateIntakeSurveyResponse_StoresUIStateAndProjectID(t *testing.T) {
 	server := &Server{}
 	respStore := newMockSurveyResponseStore()
 	saveSurveyStores(t, newMockSurveyStore(), respStore)
-	projectID := uuid.New()
+	projectID := seedOwnerProjectLink(t)
 
 	bodyBytes, err := json.Marshal(map[string]any{
 		"survey_id":  uuid.New().String(),
@@ -78,4 +78,14 @@ func TestCreateIntakeSurveyResponse_StoresUIStateAndProjectID(t *testing.T) {
 	assert.Equal(t, float64(3), (*got.UiState)["currentPageNo"])
 	require.NotNil(t, got.ProjectId, "project_id must survive the create")
 	assert.Equal(t, projectID, *got.ProjectId)
+}
+
+// seedOwnerProjectLink seeds a project in a team TestUsers.Owner belongs to,
+// so the project-link check (ValidateProjectLink) lets the owner set it.
+func seedOwnerProjectLink(t *testing.T) uuid.UUID {
+	t.Helper()
+	db := setupTestTeamAuthDB(t)
+	seedTeamAuthData(t, db, testTeamID, TestUsers.Owner.InternalUUID)
+	seedProjectAuthData(t, db, testProjectID, testTeamID)
+	return uuid.MustParse(testProjectID)
 }

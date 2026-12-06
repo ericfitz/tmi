@@ -439,11 +439,10 @@ func (s *Server) DeleteProject(c *gin.Context, projectId openapi_types.UUID) {
 			HandleRequestError(c, ConflictError(err.Error()))
 			return
 		}
-		// A threat model linked to the project after the in-transaction
-		// count (a concurrent POST, PUT or PATCH) trips the FK instead:
-		// same conflict, same answer.
+		// Any other row still referencing the project trips the FK: a survey
+		// response, or a threat model linked after the in-transaction count.
 		if errors.Is(err, dberrors.ErrForeignKey) {
-			HandleRequestError(c, ConflictError(ErrProjectHasThreatModels.Error()))
+			HandleRequestError(c, ConflictError("cannot delete project: other records, such as threat models or survey responses, still reference it"))
 			return
 		}
 		HandleRequestError(c, StoreErrorToRequestError(err, "Project not found", "Failed to delete project"))

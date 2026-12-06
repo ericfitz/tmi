@@ -676,6 +676,10 @@ func (s *Server) CreateIntakeSurveyResponse(c *gin.Context) {
 		HandleRequestError(c, parseErr)
 		return
 	}
+	if err := ValidateProjectLink(c, req.ProjectId, nil); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	// Create the response struct
 	response := &SurveyResponse{
@@ -769,6 +773,10 @@ func (s *Server) UpdateIntakeSurveyResponse(c *gin.Context, surveyResponseId Sur
 	if errMsg := StrictJSONBind(c, &req); errMsg != "" {
 		logger.Debug("Invalid request body: %s", errMsg)
 		HandleRequestError(c, InvalidInputError(errMsg))
+		return
+	}
+	if err := ValidateProjectLink(c, req.ProjectId, existing.ProjectId); err != nil {
+		HandleRequestError(c, err)
 		return
 	}
 
@@ -911,6 +919,10 @@ func (s *Server) PatchIntakeSurveyResponse(c *gin.Context, surveyResponseId Surv
 	// Apply patch operations
 	patched, err := ApplyPatchOperations(*existing, operations)
 	if err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+	if err := ValidateProjectLink(c, patched.ProjectId, existing.ProjectId); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
@@ -1214,6 +1226,10 @@ func (s *Server) PatchTriageSurveyResponse(c *gin.Context, surveyResponseId Surv
 		HandleRequestError(c, err)
 		return
 	}
+	if err := ValidateProjectLink(c, patched.ProjectId, existing.ProjectId); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	if hasStatusChange && patched.Status == nil {
 		HandleRequestError(c, InvalidInputError("Field 'status' cannot be removed"))
@@ -1357,7 +1373,12 @@ func processMappedAnswers(answers []SurveyAnswerRow) mappedAnswerResult {
 // response's answers, mapping fields according to mapsToTmField directives.
 // reviewer is the promoting triager; it becomes the threat model's default
 // security reviewer (a second triage may reassign it via PATCH).
-func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse, reviewer *User) (*ThreatModel, error) {
+// linkProject reports whether the converting reviewer may link the new threat
+// model to response.ProjectId (CanLinkProject). When false, the threat model
+// is created without the project link and without the project-name fallback,
+// so a response that points at another team's project cannot leak that
+// project's name into a threat model the submitter owns.
+func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse, reviewer *User, linkProject bool) (*ThreatModel, error) {
 	logger := slogging.Get()
 
 	// Step 1: Get all answers
@@ -1386,7 +1407,7 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 	}
 
 	var projectName string
-	if response.ProjectId != nil && GlobalProjectStore != nil {
+	if linkProject && response.ProjectId != nil && GlobalProjectStore != nil {
 		project, err := GlobalProjectStore.Get(ctx, response.ProjectId.String())
 		if err != nil {
 			logger.Warn("failed to load project %s for TM name fallback: %v", response.ProjectId.String(), err)
@@ -1454,8 +1475,8 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 		Threats:          &emptyThreats,
 	}
 
-	// Copy project reference if set
-	if response.ProjectId != nil {
+	// Copy project reference if set and the reviewer may make that link
+	if linkProject && response.ProjectId != nil {
 		tm.ProjectId = response.ProjectId
 	}
 
@@ -1561,7 +1582,19 @@ func (s *Server) CreateThreatModelFromSurveyResponse(c *gin.Context, surveyRespo
 
 	// Step 5: Create threat model from response
 	reviewer := user.ToUser()
-	createdTM, err := createThreatModelFromResponse(ctx, response, &reviewer)
+	linkProject := false
+	if response.ProjectId != nil {
+		linkProject, err = CanLinkProject(c, *response.ProjectId)
+		if err != nil {
+			HandleRequestError(c, StoreErrorToRequestError(err, "Project not found", "Failed to check project access"))
+			return
+		}
+		if !linkProject {
+			logger.WithContext(c).Warn("survey response %s: reviewer cannot link project %s; creating the threat model without the project link",
+				surveyResponseId.String(), response.ProjectId.String())
+		}
+	}
+	createdTM, err := createThreatModelFromResponse(ctx, response, &reviewer, linkProject)
 	if err != nil {
 		logger.WithContext(c).Error("failed to create threat model from survey response %s: %v", surveyResponseId.String(), err)
 		HandleRequestError(c, WriteErrorToRequestError(err, "Failed to create threat model"))

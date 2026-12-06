@@ -2920,7 +2920,7 @@
             "format": "uuid",
             "maxLength": 36,
             "nullable": true,
-            "description": "Optional reference to the project this threat model belongs to. PUT replaces it: omitting it or sending null unlinks the threat model from its project.",
+            "description": "Optional reference to the project this threat model belongs to. PUT replaces it: omitting it or sending null unlinks the threat model from its project. Setting a new value requires membership in the project's team (or administrator); otherwise, or if the project does not exist, the request fails with 403.",
             "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           }
         },
@@ -7823,7 +7823,7 @@
             "format": "uuid",
             "maxLength": 36,
             "nullable": true,
-            "description": "Optional reference to the project this survey response belongs to",
+            "description": "Optional reference to the project this survey response belongs to. Setting a new value requires membership in the project's team (or administrator); otherwise, or if the project does not exist, the request fails with 403.",
             "pattern": "^$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
           }
         },
@@ -17874,6 +17874,9 @@
             }
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
             "$ref": "#/components/responses/Error"
           },
           "503": {
@@ -46895,6 +46898,9 @@
             }
           },
           "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
             "$ref": "#/components/responses/Error"
           },
           "404": {

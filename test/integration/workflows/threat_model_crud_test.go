@@ -232,10 +232,42 @@ func TestThreatModelCRUD(t *testing.T) {
 			t.Errorf("project_id not kept by PUT: got %v, want %q", got, projectID)
 		}
 
-		// A project that does not exist is the client's error, not a 500.
+		// A project that does not exist gets the same 403 as one the caller
+		// cannot access, so the link check is not an existence oracle.
 		resp = put(map[string]interface{}{"name": "Updated Threat Model", "project_id": "00000000-0000-4000-8000-000000000000"})
-		if resp.StatusCode != 400 {
-			t.Errorf("nonexistent project_id: got %d, want 400 (%s)", resp.StatusCode, resp.Body)
+		if resp.StatusCode != 403 {
+			t.Errorf("nonexistent project_id: got %d, want 403 (%s)", resp.StatusCode, resp.Body)
+		}
+
+		// Another user, outside the project's team, cannot link their own
+		// threat model to it (POST, PUT or PATCH).
+		otherTokens, err := framework.AuthenticateUser(framework.UniqueUserID())
+		framework.AssertNoError(t, err, "Authentication failed for second user")
+		other, err := framework.NewClient(serverURL, otherTokens)
+		framework.AssertNoError(t, err, "Failed to create second client")
+		createResp, err := other.Do(framework.Request{Method: "POST", Path: "/threat_models",
+			Body: map[string]interface{}{"name": framework.UniqueName("Foreign link"), "project_id": projectID}})
+		framework.AssertNoError(t, err, "POST failed")
+		if createResp.StatusCode != 403 {
+			t.Errorf("POST with another team's project_id: got %d, want 403 (%s)", createResp.StatusCode, createResp.Body)
+		}
+		ownResp, err := other.Do(framework.Request{Method: "POST", Path: "/threat_models",
+			Body: map[string]interface{}{"name": framework.UniqueName("Unlinked")}})
+		framework.AssertNoError(t, err, "POST failed")
+		framework.AssertStatusCreated(t, ownResp)
+		ownID := framework.ExtractID(t, ownResp, "id")
+		t.Cleanup(func() { _, _ = other.Do(framework.Request{Method: "DELETE", Path: "/threat_models/" + ownID}) })
+		putResp, err := other.Do(framework.Request{Method: "PUT", Path: "/threat_models/" + ownID,
+			Body: map[string]interface{}{"name": "Unlinked", "project_id": projectID}})
+		framework.AssertNoError(t, err, "PUT failed")
+		if putResp.StatusCode != 403 {
+			t.Errorf("PUT with another team's project_id: got %d, want 403 (%s)", putResp.StatusCode, putResp.Body)
+		}
+		patchResp, err := other.Do(framework.Request{Method: "PATCH", Path: "/threat_models/" + ownID,
+			Body: []map[string]interface{}{{"op": "replace", "path": "/project_id", "value": projectID}}})
+		framework.AssertNoError(t, err, "PATCH failed")
+		if patchResp.StatusCode != 403 {
+			t.Errorf("PATCH with another team's project_id: got %d, want 403 (%s)", patchResp.StatusCode, patchResp.Body)
 		}
 
 		// Omitting it unlinks the threat model (rule 5: PUT replaces).

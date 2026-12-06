@@ -241,6 +241,10 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		HandleRequestError(c, err)
 		return
 	}
+	if err := ValidateProjectLink(c, projectID, nil); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	tm := ThreatModel{
 		Name:                 request.Name,
@@ -497,6 +501,10 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 		HandleRequestError(c, err)
 		return
 	}
+	if err := ValidateProjectLink(c, projectID, tm.ProjectId); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	// Build full threat model from request (PUT = full replacement)
 	updatedTM := ThreatModel{
@@ -667,6 +675,11 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 	// Phase 3: Apply patch operations
 	modifiedTM, err := ApplyPatchOperations(existingTM, operations)
 	if err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+
+	if err := ValidateProjectLink(c, modifiedTM.ProjectId, existingTM.ProjectId); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
