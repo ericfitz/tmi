@@ -4701,6 +4701,13 @@
               "$ref": "#/components/schemas/AddonParameter"
             },
             "maxItems": 20
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "readOnly": true,
+            "description": "Server-managed monotonically-increasing optimistic-locking version. Returned on reads and bumped by every successful PUT/PATCH. Clients echo this back via the If-Match request header (preferred) or the body 'version' field on the next mutation. A mismatch returns 409 Conflict. See issue #385."
           }
         },
         "example": {
@@ -4715,7 +4722,8 @@
             "diagram"
           ],
           "created_at": "2024-01-15T10:30:00Z",
-          "parameters": []
+          "parameters": [],
+          "version": 1
         },
         "description": "Addon details including configuration and status"
       },
@@ -4759,7 +4767,8 @@
               "icon": "example",
               "objects": [],
               "parameters": [],
-              "threat_model_id": "00000000-0000-0000-0000-000000000000"
+              "threat_model_id": "00000000-0000-0000-0000-000000000000",
+              "version": 1
             }
           ],
           "total": 1,
@@ -37046,6 +37055,12 @@
                   "type": "integer",
                   "example": 1735689600
                 }
+              },
+              "ETag": {
+                "description": "Current optimistic-locking version of the resource (RFC 7232). Echo this value back via If-Match on the next PUT/PATCH.",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -37421,6 +37436,12 @@
                   "type": "integer",
                   "example": 1735689600
                 }
+              },
+              "ETag": {
+                "description": "Current optimistic-locking version of the resource (RFC 7232). Echo this value back via If-Match on the next PUT/PATCH.",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -37762,6 +37783,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/GenericId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatchHeader"
           }
         ],
         "requestBody": {
@@ -37818,6 +37842,12 @@
                   "type": "integer",
                   "example": 1735689600
                 }
+              },
+              "ETag": {
+                "description": "Current optimistic-locking version of the resource (RFC 7232). Echo this value back via If-Match on the next PUT/PATCH.",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -37844,6 +37874,9 @@
           },
           "415": {
             "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "428": {
+            "$ref": "#/components/responses/PreconditionRequired"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
