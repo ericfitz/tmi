@@ -60,20 +60,20 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	tokenStr, ok := h.readStepUpJWT(c) // reuse the same header/cookie extraction
 	if !ok {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.Unauthorized),
-			"error_description": "Missing or invalid access token",
-			"details":           gin.H{"code": string(errcode.DetailInvalidToken)},
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Missing or invalid access token",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
 		})
 		return
 	}
 	claims, err := h.service.ValidateToken(tokenStr)
 	if err != nil {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.Unauthorized),
-			"error_description": "Token validation failed",
-			"details":           gin.H{"code": string(errcode.DetailInvalidToken)},
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Token validation failed",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
 		})
 		return
 	}
@@ -89,9 +89,9 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	if strings.HasPrefix(claims.Subject, "sa:") {
 		_ = h.identityLinkAud().LogRejected(c.Request.Context(), actor, "unsupported_grant_type",
 			map[string]string{"subject_prefix": "sa"})
-		c.JSON(http.StatusForbidden, gin.H{
-			"error":             string(errcode.Forbidden),
-			"error_description": "Service accounts cannot link identities",
+		c.JSON(http.StatusForbidden, errcode.Body{
+			Error:            errcode.Forbidden,
+			ErrorDescription: "Service accounts cannot link identities",
 		})
 		return
 	}
@@ -101,16 +101,19 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	user, err := h.service.GetUserByProviderID(ctx, claims.IdentityProvider, claims.Subject)
 	if err != nil {
 		logger.Error("StartIdentityLink: user lookup failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
 	// 4. Validate provider.
 	idp := c.Query("idp")
 	if idp == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidInput),
-			"error_description": "idp parameter is required",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidInput,
+			ErrorDescription: "idp parameter is required",
 		})
 		return
 	}
@@ -119,14 +122,14 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 		_ = h.identityLinkAud().LogRejected(ctx, actor, "invalid_provider",
 			map[string]string{"provider": idp})
 		if strings.Contains(err.Error(), "not available in production") {
-			c.JSON(http.StatusNotFound, gin.H{
-				"error":             string(errcode.NotFound),
-				"error_description": "Identity provider not available",
+			c.JSON(http.StatusNotFound, errcode.Body{
+				Error:            errcode.NotFound,
+				ErrorDescription: "Identity provider not available",
 			})
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidInput),
-				"error_description": fmt.Sprintf("Provider %q is not configured or is disabled", idp),
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidInput,
+				ErrorDescription: fmt.Sprintf("Provider %q is not configured or is disabled", idp),
 			})
 		}
 		return
@@ -135,18 +138,18 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	// 5. Validate client_callback.
 	clientCallback := c.Query("client_callback")
 	if clientCallback == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidInput),
-			"error_description": "client_callback parameter is required",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidInput,
+			ErrorDescription: "client_callback parameter is required",
 		})
 		return
 	}
 	allow := NewClientCallbackAllowList(h.clientCallbackAllowList(ctx))
 	if !allow.Allowed(clientCallback) {
 		logger.Warn("StartIdentityLink: client_callback %q not in allowlist", clientCallback)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidInput),
-			"error_description": "client_callback is not in the allowlist",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidInput,
+			ErrorDescription: "client_callback is not in the allowlist",
 		})
 		return
 	}
@@ -163,7 +166,10 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	state, err := generateRandomState()
 	if err != nil {
 		logger.Error("StartIdentityLink: state generation failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
@@ -177,13 +183,19 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	stateJSON, err := json.Marshal(stateData)
 	if err != nil {
 		logger.Error("StartIdentityLink: state marshal failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 	if err := h.service.dbManager.Redis().Set(ctx, stateKey, string(stateJSON), identityLinkStateTTL); err != nil {
 		logger.Error("StartIdentityLink: state store failed: %v", err)
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": string(errcode.ServiceUnavailable), "error_description": "Service temporarily unavailable"})
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.ServiceUnavailable,
+			ErrorDescription: "Service temporarily unavailable",
+		})
 		return
 	}
 
@@ -193,13 +205,19 @@ func (h *Handlers) StartIdentityLink(c *gin.Context) {
 	if err != nil {
 		// Should not happen — getProviderWithContext succeeded above.
 		logger.Error("StartIdentityLink: provider config lookup failed after provider resolved: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 	authURL, err := BuildIdentityLinkAuthorizationURL(provider, cfg, state)
 	if err != nil {
 		logger.Error("StartIdentityLink: URL build failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
@@ -222,9 +240,9 @@ func (h *Handlers) HandleIdentityLinkCallback(c *gin.Context, code string, state
 
 	// Ensure client_callback was set (required for the link flow).
 	if stateData.ClientCallback == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidInput),
-			"error_description": "client_callback is required for identity link flow",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidInput,
+			ErrorDescription: "client_callback is required for identity link flow",
 		})
 		return fmt.Errorf("missing client_callback for identity link callback")
 	}
@@ -382,21 +400,29 @@ func (h *Handlers) GetPendingIdentityLink(c *gin.Context) {
 	tokenStr, ok := h.readStepUpJWT(c)
 	if !ok {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": string(errcode.Unauthorized), "error_description": "Missing or invalid access token", "details": gin.H{"code": string(errcode.DetailInvalidToken)}})
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Missing or invalid access token",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
+		})
 		return
 	}
 	claims, err := h.service.ValidateToken(tokenStr)
 	if err != nil {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": string(errcode.Unauthorized), "error_description": "Token validation failed", "details": gin.H{"code": string(errcode.DetailInvalidToken)}})
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Token validation failed",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
+		})
 		return
 	}
 
 	// Reject service accounts — consistent with the four sibling endpoints.
 	if strings.HasPrefix(claims.Subject, "sa:") {
-		c.JSON(http.StatusForbidden, gin.H{
-			"error":             string(errcode.Forbidden),
-			"error_description": "Service accounts cannot link identities",
+		c.JSON(http.StatusForbidden, errcode.Body{
+			Error:            errcode.Forbidden,
+			ErrorDescription: "Service accounts cannot link identities",
 		})
 		return
 	}
@@ -404,7 +430,10 @@ func (h *Handlers) GetPendingIdentityLink(c *gin.Context) {
 	// Get link_id from path param.
 	linkID := c.Param("link_id")
 	if linkID == "" {
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
@@ -416,14 +445,20 @@ func (h *Handlers) GetPendingIdentityLink(c *gin.Context) {
 	if err != nil {
 		// Missing or expired — return 404 with no distinguishable message.
 		logger.Debug("GetPendingIdentityLink: key not found or expired: %v", err)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
 	var pending identityLinkPendingData
 	if err := json.Unmarshal([]byte(pendingJSON), &pending); err != nil {
 		logger.Error("GetPendingIdentityLink: unmarshal failed: %v", err)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
@@ -431,12 +466,18 @@ func (h *Handlers) GetPendingIdentityLink(c *gin.Context) {
 	user, err := h.service.GetUserByProviderID(ctx, claims.IdentityProvider, claims.Subject)
 	if err != nil {
 		logger.Debug("GetPendingIdentityLink: user lookup failed: %v", err)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 	if pending.UserUUID != user.InternalUUID {
 		logger.Debug("GetPendingIdentityLink: UUID mismatch: pending=%s caller=%s", pending.UserUUID, user.InternalUUID)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
@@ -470,21 +511,29 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 	tokenStr, ok := h.readStepUpJWT(c)
 	if !ok {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": string(errcode.Unauthorized), "error_description": "Missing or invalid access token", "details": gin.H{"code": string(errcode.DetailInvalidToken)}})
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Missing or invalid access token",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
+		})
 		return
 	}
 	claims, err := h.service.ValidateToken(tokenStr)
 	if err != nil {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": string(errcode.Unauthorized), "error_description": "Token validation failed", "details": gin.H{"code": string(errcode.DetailInvalidToken)}})
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Token validation failed",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
+		})
 		return
 	}
 
 	// Reject service accounts.
 	if strings.HasPrefix(claims.Subject, "sa:") {
-		c.JSON(http.StatusForbidden, gin.H{
-			"error":             string(errcode.Forbidden),
-			"error_description": "Service accounts cannot link identities",
+		c.JSON(http.StatusForbidden, errcode.Body{
+			Error:            errcode.Forbidden,
+			ErrorDescription: "Service accounts cannot link identities",
 		})
 		return
 	}
@@ -494,9 +543,9 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 		Token string `json:"token" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidInput),
-			"error_description": "Missing required field: token",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidInput,
+			ErrorDescription: "Missing required field: token",
 		})
 		return
 	}
@@ -508,14 +557,20 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 	pendingJSON, err := h.service.dbManager.Redis().Get(ctx, pendingKey)
 	if err != nil {
 		logger.Debug("ConfirmIdentityLink: pending key not found or expired: %v", err)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
 	var pending identityLinkPendingData
 	if err := json.Unmarshal([]byte(pendingJSON), &pending); err != nil {
 		logger.Error("ConfirmIdentityLink: unmarshal failed: %v", err)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
@@ -523,12 +578,18 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 	user, err := h.service.GetUserByProviderID(ctx, claims.IdentityProvider, claims.Subject)
 	if err != nil {
 		logger.Debug("ConfirmIdentityLink: user lookup failed: %v", err)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 	if pending.UserUUID != user.InternalUUID {
 		logger.Debug("ConfirmIdentityLink: UUID mismatch: pending=%s caller=%s", pending.UserUUID, user.InternalUUID)
-		c.JSON(http.StatusNotFound, gin.H{"error": string(errcode.NotFound), "error_description": "Resource not found"})
+		c.JSON(http.StatusNotFound, errcode.Body{
+			Error:            errcode.NotFound,
+			ErrorDescription: "Resource not found",
+		})
 		return
 	}
 
@@ -553,10 +614,10 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 			"provider": pending.Provider,
 			"sub":      redactSub(pending.ProviderUserID),
 		})
-		c.JSON(http.StatusConflict, gin.H{
-			"error":             string(errcode.Conflict),
-			"error_code":        "identity_already_bound",
-			"error_description": "This identity is already linked to a TMI account",
+		c.JSON(http.StatusConflict, errcode.Body{
+			Error:            errcode.Conflict,
+			ErrorDescription: "This identity is already linked to a TMI account",
+			Details:          errcode.DetailsWithCode(errcode.DetailIdentityAlreadyBound),
 		})
 		return
 	}
@@ -569,7 +630,10 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 	// dberrors.ErrDuplicate so the 409 branch below handles both.
 	if h.identityLinkStore == nil {
 		logger.Error("ConfirmIdentityLink: identityLinkStore not wired")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
@@ -586,10 +650,10 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 				"provider": pending.Provider,
 				"sub":      redactSub(pending.ProviderUserID),
 			})
-			c.JSON(http.StatusConflict, gin.H{
-				"error":             string(errcode.Conflict),
-				"error_code":        "identity_already_bound",
-				"error_description": "This identity is already linked to a TMI account",
+			c.JSON(http.StatusConflict, errcode.Body{
+				Error:            errcode.Conflict,
+				ErrorDescription: "This identity is already linked to a TMI account",
+				Details:          errcode.DetailsWithCode(errcode.DetailIdentityAlreadyBound),
 			})
 			return
 		}
@@ -598,14 +662,17 @@ func (h *Handlers) ConfirmIdentityLink(c *gin.Context) {
 		// cannot import api's StoreErrorToRequestError, so we classify inline.
 		if errors.Is(err, dberrors.ErrConstraint) || errors.Is(err, dberrors.ErrForeignKey) {
 			logger.Warn("ConfirmIdentityLink: constraint error: %v", err)
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidInput),
-				"error_description": "Identity data violates a database constraint",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidInput,
+				ErrorDescription: "Identity data violates a database constraint",
 			})
 			return
 		}
 		logger.Error("ConfirmIdentityLink: create failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 

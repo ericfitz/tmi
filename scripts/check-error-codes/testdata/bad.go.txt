@@ -14,3 +14,8 @@ func helper(c *gin.Context, code string, err error) {
 	_ = AuthError{Code: "unauthorized"}
 	_ = gin.H{"error": err.Error()}
 }
+
+func adHocBodies(c *gin.Context) {
+	c.JSON(400, gin.H{"error": string(errcode.InvalidInput), "error_description": "typed code, still ad hoc"})
+	c.AbortWithStatusJSON(409, gin.H{"error": string(errcode.Conflict), "error_code": "x"})
+}

@@ -25,10 +25,10 @@ func (h *Handlers) StepUp(c *gin.Context) {
 	tokenStr, ok := h.readStepUpJWT(c)
 	if !ok {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.Unauthorized),
-			"error_description": "Missing or invalid access token",
-			"details":           gin.H{"code": string(errcode.DetailInvalidToken)},
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Missing or invalid access token",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
 		})
 		return
 	}
@@ -36,10 +36,10 @@ func (h *Handlers) StepUp(c *gin.Context) {
 	claims, err := h.service.ValidateToken(tokenStr)
 	if err != nil {
 		c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.Unauthorized),
-			"error_description": "Token validation failed",
-			"details":           gin.H{"code": string(errcode.DetailInvalidToken)},
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.Unauthorized,
+			ErrorDescription: "Token validation failed",
+			Details:          &errcode.BodyDetails{Code: errcode.DetailInvalidToken},
 		})
 		return
 	}
@@ -55,9 +55,9 @@ func (h *Handlers) StepUp(c *gin.Context) {
 	if strings.HasPrefix(claims.Subject, "sa:") {
 		_ = h.stepUpAud().LogRejected(c.Request.Context(), actor, "unsupported_grant_type",
 			map[string]string{"subject_prefix": "sa"})
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.UnsupportedGrantType),
-			"error_description": "Step-up does not apply to client credentials grants",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.UnsupportedGrantType,
+			ErrorDescription: "Step-up does not apply to client credentials grants",
 		})
 		return
 	}
@@ -68,9 +68,9 @@ func (h *Handlers) StepUp(c *gin.Context) {
 	if err != nil {
 		_ = h.stepUpAud().LogRejected(c.Request.Context(), actor, "invalid_provider",
 			map[string]string{"provider": providerID})
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidProvider),
-			"error_description": fmt.Sprintf("Provider %q is not configured or is disabled", providerID),
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidProvider,
+			ErrorDescription: fmt.Sprintf("Provider %q is not configured or is disabled", providerID),
 		})
 		return
 	}
@@ -78,34 +78,34 @@ func (h *Handlers) StepUp(c *gin.Context) {
 	// 4. Validate query params.
 	clientCallback := c.Query("client_callback")
 	if clientCallback == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "client_callback parameter is required",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "client_callback parameter is required",
 		})
 		return
 	}
 	allow := NewClientCallbackAllowList(h.clientCallbackAllowList(c.Request.Context()))
 	if !allow.Allowed(clientCallback) {
 		logger.Warn("Rejected /oauth2/step_up: client_callback %q not in allowlist", clientCallback)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "client_callback is not in the allowlist",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "client_callback is not in the allowlist",
 		})
 		return
 	}
 
 	codeChallenge := c.Query("code_challenge")
 	if codeChallenge == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "code_challenge parameter is required",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "code_challenge parameter is required",
 		})
 		return
 	}
 	if err := ValidateCodeChallengeFormat(codeChallenge); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": fmt.Sprintf("Invalid code_challenge format: %v", err),
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: fmt.Sprintf("Invalid code_challenge format: %v", err),
 		})
 		return
 	}
@@ -114,24 +114,24 @@ func (h *Handlers) StepUp(c *gin.Context) {
 		codeChallengeMethod = pkceMethodS256
 	}
 	if codeChallengeMethod != pkceMethodS256 {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Only S256 code_challenge_method is supported",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Only S256 code_challenge_method is supported",
 		})
 		return
 	}
 
 	if rt := c.Query("response_type"); rt != "" && rt != oauthResponseTypeCode {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.UnsupportedResponseType),
-			"error_description": "Only response_type=code is supported",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.UnsupportedResponseType,
+			ErrorDescription: "Only response_type=code is supported",
 		})
 		return
 	}
 	if sc := c.Query("scope"); sc != "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidScope),
-			"error_description": "scope is not accepted on /oauth2/step_up",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidScope,
+			ErrorDescription: "scope is not accepted on /oauth2/step_up",
 		})
 		return
 	}
@@ -142,7 +142,10 @@ func (h *Handlers) StepUp(c *gin.Context) {
 		// Should not happen — getProvider succeeded above.
 		_ = h.stepUpAud().LogRejected(c.Request.Context(), actor, "invalid_provider",
 			map[string]string{"provider": providerID})
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 	strength := ClassifyStepUpStrength(cfg)
@@ -170,7 +173,10 @@ func (h *Handlers) stepUpWeakShortCircuit(c *gin.Context, actor StepUpActor) {
 	user, err := h.service.GetUserByProviderID(ctx, actor.Provider, actor.ProviderUserID)
 	if err != nil {
 		logger.Error("step-up weak: user lookup failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
@@ -190,7 +196,10 @@ func (h *Handlers) stepUpWeakShortCircuit(c *gin.Context, actor StepUpActor) {
 	tokenPair, err := h.service.GenerateTokensWithUserInfo(ctx, user, nil)
 	if err != nil {
 		logger.Error("step-up weak: token mint failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
@@ -257,7 +266,10 @@ func (h *Handlers) stepUpStrongRedirect(c *gin.Context, provider Provider, cfg O
 		state, err = generateRandomState()
 		if err != nil {
 			logger.Error("Failed to generate state for step-up: %v", err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+			c.JSON(http.StatusInternalServerError, errcode.Body{
+				Error:            errcode.ServerError,
+				ErrorDescription: "Internal server error",
+			})
 			return
 		}
 	}
@@ -269,7 +281,10 @@ func (h *Handlers) stepUpStrongRedirect(c *gin.Context, provider Provider, cfg O
 	user, err := h.service.GetUserByProviderID(ctx, actor.Provider, actor.ProviderUserID)
 	if err != nil {
 		logger.Error("step-up: user lookup failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 
@@ -288,26 +303,38 @@ func (h *Handlers) stepUpStrongRedirect(c *gin.Context, provider Provider, cfg O
 	stateJSON, err := json.Marshal(stateData)
 	if err != nil {
 		logger.Error("step-up: state marshal failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 	if err := h.service.dbManager.Redis().Set(ctx, stateKey, string(stateJSON), 10*time.Minute); err != nil {
 		logger.Error("step-up: state store failed: %v", err)
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": string(errcode.TemporarilyUnavailable), "error_description": "Service temporarily unavailable"})
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.TemporarilyUnavailable,
+			ErrorDescription: "Service temporarily unavailable",
+		})
 		return
 	}
 	if err := h.service.stateStore.StorePKCEChallenge(ctx, state, codeChallenge, codeChallengeMethod, 10*time.Minute); err != nil {
 		logger.Error("step-up: PKCE store failed: %v", err)
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": string(errcode.TemporarilyUnavailable), "error_description": "Service temporarily unavailable"})
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.TemporarilyUnavailable,
+			ErrorDescription: "Service temporarily unavailable",
+		})
 		return
 	}
 
 	authURL, err := BuildStepUpAuthorizationURL(provider, cfg, state, loginHint)
 	if err != nil {
 		logger.Error("step-up: URL build failed: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Internal server error"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Internal server error",
+		})
 		return
 	}
 	// Content negotiation (#455): XHR/fetch callers that send

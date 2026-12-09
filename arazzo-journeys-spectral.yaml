@@ -1,0 +1,7 @@
+# Lint ruleset for api-schema/tmi-journeys.arazzo.yaml and api-schema/tmi-additional-journeys.arazzo.yaml. Extends the repo ruleset unchanged
+# and disables no rule. The Authorization bearer header on each step is not an operation
+# parameter (the spec carries auth in the bearerAuth security scheme), so arazzo-parameter
+# is suppressed for those parameter nodes only, through the generated ignore file
+# api-schema/<name>.arazzo.vacuum-ignore.yaml. Run: bash scripts/lint-arazzo-journeys.sh
+extends:
+  - ./arazzo-spectral.yaml

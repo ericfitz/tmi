@@ -24,18 +24,18 @@ func (h *Handlers) Exchange(c *gin.Context) {
 
 	// Support both JSON and form-urlencoded content types
 	if err := c.ShouldBind(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Missing required fields for authorization_code grant",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Missing required fields for authorization_code grant",
 		})
 		return
 	}
 
 	// Validate grant_type is "authorization_code"
 	if req.GrantType != "authorization_code" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidGrant),
-			"error_description": "grant_type must be 'authorization_code'",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidGrant,
+			ErrorDescription: "grant_type must be 'authorization_code'",
 		})
 		return
 	}
@@ -55,9 +55,9 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 			slogging.Get().WithContext(c).Debug("No idp parameter provided, defaulting to provider: %s", defaultProviderID)
 			providerID = defaultProviderID
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "Missing required parameter: idp",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "Missing required parameter: idp",
 			})
 			return
 		}
@@ -68,14 +68,14 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 	if err != nil {
 		// Return 404 for unavailable providers (like test provider in production)
 		if strings.Contains(err.Error(), "not available in production") {
-			c.JSON(http.StatusNotFound, gin.H{
-				"error":             string(errcode.NotFound),
-				"error_description": "Provider not available",
+			c.JSON(http.StatusNotFound, errcode.Body{
+				Error:            errcode.NotFound,
+				ErrorDescription: "Provider not available",
 			})
 		} else {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidProvider),
-				"error_description": fmt.Sprintf("Invalid provider: %s", providerID),
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidProvider,
+				ErrorDescription: fmt.Sprintf("Invalid provider: %s", providerID),
 			})
 		}
 		return
@@ -97,9 +97,9 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 	pkceDataJSON, err := h.service.dbManager.Redis().Get(ctx, codeKey)
 	if err != nil {
 		slogging.Get().WithContext(c).Error("Failed to retrieve PKCE challenge for code (provider: %s): %v", providerID, err)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidGrant),
-			"error_description": "Authorization code is invalid or expired",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidGrant,
+			ErrorDescription: "Authorization code is invalid or expired",
 		})
 		return
 	}
@@ -108,9 +108,9 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 	var pkceData map[string]string
 	if err := json.Unmarshal([]byte(pkceDataJSON), &pkceData); err != nil {
 		slogging.Get().WithContext(c).Error("Failed to parse PKCE data for code: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"error":             string(errcode.ServerError),
-			"error_description": "Failed to validate PKCE challenge",
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Failed to validate PKCE challenge",
 		})
 		return
 	}
@@ -129,9 +129,9 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 		slogging.Get().WithContext(c).Error("PKCE validation failed for code (provider: %s): %v", providerID, err)
 		// Delete the PKCE data to prevent retry attacks
 		_ = h.service.dbManager.Redis().Del(ctx, codeKey)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidGrant),
-			"error_description": "PKCE verification failed",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidGrant,
+			ErrorDescription: "PKCE verification failed",
 		})
 		return
 	}
@@ -148,20 +148,20 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 		switch {
 		case strings.Contains(errMsg, "not supported"):
 			// Production-mode restriction (not a server error)
-			c.JSON(http.StatusForbidden, gin.H{
-				"error":             string(errcode.UnsupportedGrantType),
-				"error_description": errMsg,
+			c.JSON(http.StatusForbidden, errcode.Body{
+				Error:            errcode.UnsupportedGrantType,
+				ErrorDescription: errMsg,
 			})
 		case strings.Contains(errMsg, "invalid authorization code"):
 			// Client error: bad authorization code (RFC 6749 section 5.2)
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidGrant),
-				"error_description": errMsg,
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidGrant,
+				ErrorDescription: errMsg,
 			})
 		case strings.Contains(errMsg, "authorization code is required"):
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": errMsg,
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: errMsg,
 			})
 		default:
 			body, msg := codeExchangeError(providerID, code, err)
@@ -206,7 +206,10 @@ func (h *Handlers) handleAuthorizationCodeGrant(c *gin.Context, code, codeVerifi
 	// Extract email from userInfo or claims with fallback
 	email, err := h.extractEmailWithFallback(c, providerID, userInfo, claims)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": string(errcode.ServerError), "error_description": "Failed to get user email or ID from provider"})
+		c.JSON(http.StatusInternalServerError, errcode.Body{
+			Error:            errcode.ServerError,
+			ErrorDescription: "Failed to get user email or ID from provider",
+		})
 		return
 	}
 
@@ -292,9 +295,9 @@ func (h *Handlers) stepUpIdentityMatchAndRotate(c *gin.Context, ctx context.Cont
 		_ = h.stepUpAud().LogFailed(ctx, actor, "identity_mismatch", map[string]string{
 			"attempted_email": attemptedEmail,
 		})
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.IdentityMismatch),
-			"error_description": "You must re-authenticate as the user who initiated step-up",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.IdentityMismatch,
+			ErrorDescription: "You must re-authenticate as the user who initiated step-up",
 		})
 		return false
 	}
@@ -346,9 +349,9 @@ func (h *Handlers) Token(c *gin.Context) {
 	}
 
 	if err := c.ShouldBind(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Invalid request",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Invalid request",
 		})
 		return
 	}
@@ -357,9 +360,9 @@ func (h *Handlers) Token(c *gin.Context) {
 	case "authorization_code":
 		// Handle authorization code grant with PKCE inline (don't delegate to Exchange to avoid double body read)
 		if req.Code == "" || req.RedirectURI == "" || req.CodeVerifier == "" {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "Missing required fields for authorization_code grant",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "Missing required fields for authorization_code grant",
 			})
 			return
 		}
@@ -374,9 +377,9 @@ func (h *Handlers) Token(c *gin.Context) {
 			req.RefreshToken = ExtractRefreshTokenFromCookie(c)
 		}
 		if req.RefreshToken == "" {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "Missing refresh_token parameter",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "Missing refresh_token parameter",
 			})
 			return
 		}
@@ -402,9 +405,9 @@ func (h *Handlers) Token(c *gin.Context) {
 	case "client_credentials":
 		// Handle client credentials grant (RFC 6749 Section 4.4)
 		if req.ClientID == "" || req.ClientSecret == "" {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "Missing client_id or client_secret parameter",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "Missing client_id or client_secret parameter",
 			})
 			return
 		}
@@ -420,9 +423,9 @@ func (h *Handlers) Token(c *gin.Context) {
 				req.ClientID, d.Count, d.RetryAfter, c.ClientIP(),
 			)
 			c.Header("Retry-After", strconv.Itoa(int(d.RetryAfter.Seconds())))
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":             string(errcode.RateLimitExceeded),
-				"error_description": "Too many failed authentication attempts; retry later",
+			c.JSON(http.StatusTooManyRequests, errcode.Body{
+				Error:            errcode.RateLimitExceeded,
+				ErrorDescription: "Too many failed authentication attempts; retry later",
 			})
 			return
 		}
@@ -438,21 +441,21 @@ func (h *Handlers) Token(c *gin.Context) {
 						req.ClientID, d.Count, d.RetryAfter, c.ClientIP(),
 					)
 					c.Header("Retry-After", strconv.Itoa(int(d.RetryAfter.Seconds())))
-					c.JSON(http.StatusTooManyRequests, gin.H{
-						"error":             string(errcode.RateLimitExceeded),
-						"error_description": "Too many failed authentication attempts; retry later",
+					c.JSON(http.StatusTooManyRequests, errcode.Body{
+						Error:            errcode.RateLimitExceeded,
+						ErrorDescription: "Too many failed authentication attempts; retry later",
 					})
 					return
 				}
-				c.JSON(http.StatusUnauthorized, gin.H{
-					"error":             string(errcode.InvalidClient),
-					"error_description": "Client authentication failed",
+				c.JSON(http.StatusUnauthorized, errcode.Body{
+					Error:            errcode.InvalidClient,
+					ErrorDescription: "Client authentication failed",
 				})
 				return
 			}
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":             string(errcode.ServerError),
-				"error_description": "Failed to process client credentials grant",
+			c.JSON(http.StatusInternalServerError, errcode.Body{
+				Error:            errcode.ServerError,
+				ErrorDescription: "Failed to process client credentials grant",
 			})
 			return
 		}
@@ -464,9 +467,9 @@ func (h *Handlers) Token(c *gin.Context) {
 		c.JSON(http.StatusOK, tokenPair)
 
 	default:
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.UnsupportedGrantType),
-			"error_description": fmt.Sprintf("Unsupported grant type: %s", req.GrantType),
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.UnsupportedGrantType,
+			ErrorDescription: fmt.Sprintf("Unsupported grant type: %s", req.GrantType),
 		})
 	}
 }
@@ -486,9 +489,9 @@ func (h *Handlers) Refresh(c *gin.Context) {
 	}
 
 	if req.RefreshToken == "" {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Missing refresh_token",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Missing refresh_token",
 		})
 		return
 	}

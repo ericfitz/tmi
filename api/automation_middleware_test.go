@@ -162,7 +162,7 @@ func TestAutomationMiddleware(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusForbidden, w.Code)
-		assert.Contains(t, w.Body.String(), "automation group membership required")
+		assert.JSONEq(t, `{"error":"forbidden","error_description":"automation group membership required"}`, w.Body.String())
 	})
 
 	t.Run("allows access for tmi-automation member", func(t *testing.T) {
@@ -333,7 +333,7 @@ func TestEmbeddingAutomationMiddleware(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusForbidden, w.Code)
-		assert.Contains(t, w.Body.String(), "automation group membership required")
+		assert.JSONEq(t, `{"error":"forbidden","error_description":"automation group membership required"}`, w.Body.String())
 	})
 
 	t.Run("returns 403 when user is not in any automation group", func(t *testing.T) {
@@ -354,7 +354,7 @@ func TestEmbeddingAutomationMiddleware(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusForbidden, w.Code)
-		assert.Contains(t, w.Body.String(), "automation group membership required")
+		assert.JSONEq(t, `{"error":"forbidden","error_description":"automation group membership required"}`, w.Body.String())
 	})
 
 	t.Run("allows access for embedding-automation member", func(t *testing.T) {

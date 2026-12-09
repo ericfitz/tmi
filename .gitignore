@@ -17,6 +17,7 @@
 !ty.toml
 !vacuum-ruleset.yaml
 !arazzo-spectral.yaml
+!arazzo-journeys-spectral.yaml
 !asyncapi-spectral.yaml
 !oas-spectral.yaml
 !ruleset-all.yaml

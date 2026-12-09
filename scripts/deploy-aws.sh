@@ -117,8 +117,11 @@ DRY_RUN=false
 AUTO_APPROVE=false
 API_CIDR=""
 
-# API_CIDR is set by resolve_api_cidr(); an IPv4 CIDR, e.g. "203.0.113.5/32".
-CIDR_REGEX='^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}/[0-9]{1,2}$'
+# API_CIDR is set by resolve_api_cidr(); an IPv4 /32, e.g. "203.0.113.5/32".
+# It is written into terraform.tfvars, so accept only a /32 with valid octets:
+# nothing broader (0.0.0.0/0) and nothing that could break out of HCL quotes.
+CIDR_OCTET='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+CIDR_REGEX="^${CIDR_OCTET}\\.${CIDR_OCTET}\\.${CIDR_OCTET}\\.${CIDR_OCTET}/32\$"
 
 # Populated as the script progresses; used by cleanup() on exit.
 PF_PID=""
@@ -150,7 +153,7 @@ KUBECONFIG_TO_CLEAN=""
 # Must run before configure_kubeconfig(). Exported so kubectl, kustomize and
 # helm inherit it.
 isolate_kubeconfig() {
-    KUBECONFIG_TO_CLEAN="$(mktemp -t tmi-deploy-kubeconfig)"
+    KUBECONFIG_TO_CLEAN="$(mktemp "${TMPDIR:-/tmp}/tmi-deploy-kubeconfig.XXXXXX")"
     chmod 600 "${KUBECONFIG_TO_CLEAN}"
     export KUBECONFIG="${KUBECONFIG_TO_CLEAN}"
     log_info "Using an isolated kubeconfig for this deploy; your own is untouched"
@@ -471,7 +474,7 @@ resolve_api_cidr() {
 
     if [[ -n "${API_CIDR}" ]]; then
         if [[ ! "${API_CIDR}" =~ ${CIDR_REGEX} ]]; then
-            log_error "--api-cidr must be an IPv4 CIDR (e.g. 203.0.113.5/32), got: ${API_CIDR}"
+            log_error "--api-cidr must be an IPv4 /32 (e.g. 203.0.113.5/32), got: ${API_CIDR}"
             exit 1
         fi
         log_info "Using --api-cidr override: ${API_CIDR}"
@@ -496,6 +499,10 @@ resolve_api_cidr() {
             exit 1
         fi
         API_CIDR="${resolved}/32"
+        if [[ ! "${API_CIDR}" =~ ${CIDR_REGEX} ]]; then
+            log_error "${host} resolved to an invalid IPv4 address: ${resolved}"
+            exit 1
+        fi
         log_success "Resolved ${host} -> ${API_CIDR}"
     fi
 
@@ -519,7 +526,7 @@ sync_eks_public_access() {
 
     local cluster_name="${NAME_PREFIX}-eks"
     local current_json describe_err err_file
-    err_file=$(mktemp -t tmi-eks-describe-err)
+    err_file=$(mktemp "${TMPDIR:-/tmp}/tmi-eks-describe-err.XXXXXX")
     if ! current_json=$(aws eks describe-cluster --name "${cluster_name}" --region "${REGION}" \
         --query 'cluster.resourcesVpcConfig.{public:endpointPublicAccess,cidrs:publicAccessCidrs}' \
         --output json 2>"${err_file}"); then
@@ -1330,4 +1337,7 @@ main() {
     log_success "Deployment complete!"
 }
 
-main "$@"
+# Run main only when executed, so tests can source this file for its functions.
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    main "$@"
+fi

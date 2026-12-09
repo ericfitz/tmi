@@ -148,7 +148,10 @@ func StructuredLogHandler() gin.HandlerFunc {
 		}
 
 		if err := c.ShouldBindJSON(&logRequest); err != nil {
-			c.AbortWithStatusJSON(400, gin.H{"error": string(errcode.InvalidInput), "error_description": "Invalid JSON format"})
+			c.AbortWithStatusJSON(400, errcode.Body{
+				Error:            errcode.InvalidInput,
+				ErrorDescription: "Invalid JSON format",
+			})
 			return
 		}
 

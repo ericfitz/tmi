@@ -49,9 +49,9 @@ var (
 	// Major version number
 	VersionMajor = "1"
 	// Minor version number
-	VersionMinor = "22"
+	VersionMinor = "23"
 	// Patch version number
-	VersionPatch = "25"
+	VersionPatch = "10"
 	// VersionPreRelease is the pre-release label (e.g., "rc.0", "beta.1"), empty for stable releases
 	VersionPreRelease = ""
 	// GitCommit is the git commit hash from build

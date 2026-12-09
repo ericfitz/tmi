@@ -44,7 +44,7 @@ If you intentionally change a rule's conditions (not just comments), update
 1. Get (or refresh) a CATS fuzzing corpus (`Test*.json` files) — run
    `make cats-fuzz` with `retain_raw_report: true` set in
    `.local/cats/config.yaml`, which leaves the raw report at
-   `test/results/cats/report-<run_id>/` instead of deleting it after parsing,
+   `.local/cats/results/report-<run_id>/` instead of deleting it after parsing,
    or reuse an existing retained report directory.
 2. Write a short script that imports `catslib.rules` and `catslib.parse`
    from `<cats-plugin>/scripts/`, loads

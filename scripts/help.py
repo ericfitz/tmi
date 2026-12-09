@@ -117,13 +117,6 @@ Validation:
   parse-openapi-validation - Parse OpenAPI validation report
   validate-asyncapi      - Validate AsyncAPI specification
 
-Arazzo Workflow Generation:
-  generate-arazzo        - Generate Arazzo workflow specifications
-  validate-arazzo        - Validate generated Arazzo specifications
-  arazzo-scaffold        - Generate base scaffold from OpenAPI
-  arazzo-enhance         - Enhance scaffold with TMI workflow data
-  arazzo-install         - Install Arazzo tooling
-
 WebSocket Testing:
   wstest                 - Run WebSocket test with 3 terminals
   monitor-wstest         - Run WebSocket monitor

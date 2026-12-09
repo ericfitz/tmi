@@ -699,6 +699,8 @@ verify: ## Done gate: everything CI runs (build, typecheck, lint, all build tags
 	go test -race -short ./...
 	bash scripts/check-nested-modules_test.sh
 	bash scripts/check-nested-modules.sh
+	bash scripts/deploy-aws_cidr_test.sh
+	$(MAKE) test-dev-scripts
 	@echo "verify: OK"
 clean: clean-everything
 dev: dev-up
@@ -749,26 +751,7 @@ build-with-sbom: build-server generate-sbom
 # VALIDATION TARGETS
 # ============================================================================
 
-.PHONY: validate-openapi parse-openapi-validation validate-asyncapi arazzo-install arazzo-scaffold arazzo-enhance generate-arazzo validate-arazzo
-
-# ============================================================================
-# ARAZZO WORKFLOW GENERATION
-# ============================================================================
-
-arazzo-install:
-	@uv run scripts/manage-arazzo.py install
-
-arazzo-scaffold: arazzo-install
-	@uv run scripts/manage-arazzo.py scaffold
-
-arazzo-enhance:
-	@uv run scripts/manage-arazzo.py enhance
-
-generate-arazzo:
-	@uv run scripts/manage-arazzo.py generate
-
-validate-arazzo:
-	@uv run scripts/validate-arazzo.py api-schema/tmi.arazzo.yaml api-schema/tmi.arazzo.json
+.PHONY: validate-openapi parse-openapi-validation validate-asyncapi
 
 # ============================================================================
 # OPENAPI/ASYNCAPI VALIDATION

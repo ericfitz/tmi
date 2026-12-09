@@ -101,3 +101,9 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      # cgr.dev/chainguard/postgres publishes only :latest, so a digest bump
+      # follows the newest PostgreSQL major (#1293 moved 18.6 to 19.0, which
+      # cannot open PG18 data). Bump it by hand, in every pin, with a data
+      # migration (#1305). scripts/lib/tests/test_deploy.py checks this entry.
+      - dependency-name: "chainguard/postgres"

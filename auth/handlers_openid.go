@@ -227,9 +227,9 @@ func (h *Handlers) GetJWKS(c *gin.Context) {
 	if publicKey != nil {
 		jwk, err := h.createJWKFromPublicKey(publicKey, h.service.keyManager.GetSigningMethod())
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{
-				"error":             string(errcode.ServerError),
-				"error_description": "Failed to create JWK",
+			c.JSON(http.StatusInternalServerError, errcode.Body{
+				Error:            errcode.ServerError,
+				ErrorDescription: "Failed to create JWK",
 			})
 			return
 		}

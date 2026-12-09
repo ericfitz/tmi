@@ -3,13 +3,14 @@ package fixture
 func good(c *gin.Context, code errcode.Code) {
 	_ = Error{Error: ErrorError(errcode.InvalidInput)}
 	_ = &RequestError{Code: errcode.NotFound}
-	c.JSON(400, gin.H{"error": string(errcode.InvalidInput), "error_description": "a sentence"})
+	c.JSON(400, errcode.Body{Error: errcode.InvalidInput, ErrorDescription: "a sentence"})
+	c.JSON(200, gin.H{"status": "ok", "user": "alice"})
 	_ = map[string]string{"error": string(code)}
 	RespondWithError(c, 400, errcode.InvalidInput, "m")
 	_ = Error{ErrorDescription: "literal description is fine"}
 }
 
 func typedHelper(c *gin.Context, code errcode.Code) {
-	c.JSON(400, gin.H{"error": string(code)})
+	c.JSON(400, errcode.Body{Error: code, ErrorDescription: "typed body"})
 	_ = AuthError{Code: errcode.Unauthorized}
 }

@@ -676,12 +676,18 @@ func (s *Server) CreateIntakeSurveyResponse(c *gin.Context) {
 		HandleRequestError(c, parseErr)
 		return
 	}
+	if err := ValidateProjectLink(c, req.ProjectId, nil); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	// Create the response struct
 	response := &SurveyResponse{
 		SurveyId:            req.SurveyId,
 		IsConfidential:      req.IsConfidential,
 		LinkedThreatModelId: req.LinkedThreatModelId,
+		ProjectId:           req.ProjectId,
+		UiState:             req.UiState,
 	}
 
 	// Copy answers if provided
@@ -702,7 +708,7 @@ func (s *Server) CreateIntakeSurveyResponse(c *gin.Context) {
 			logger.Warn("Foreign key constraint violation creating survey response: %v", err)
 			c.JSON(http.StatusBadRequest, Error{
 				Error:            ErrorError(errcode.InvalidInput),
-				ErrorDescription: "Referenced resource not found (e.g. linked_threat_model_id does not exist)",
+				ErrorDescription: "Referenced resource not found (linked_threat_model_id or project_id does not exist)",
 			})
 			return
 		}
@@ -769,11 +775,18 @@ func (s *Server) UpdateIntakeSurveyResponse(c *gin.Context, surveyResponseId Sur
 		HandleRequestError(c, InvalidInputError(errMsg))
 		return
 	}
+	if err := ValidateProjectLink(c, req.ProjectId, existing.ProjectId); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
-	// Build updated response (preserving immutable fields)
+	// Build updated response (preserving immutable fields). PUT replaces every
+	// writable field the store updates; one left out here is cleared (#1307).
 	response := &SurveyResponse{
 		Id:                  &surveyResponseId,
 		LinkedThreatModelId: req.LinkedThreatModelId,
+		ProjectId:           req.ProjectId,
+		UiState:             req.UiState,
 	}
 
 	// Copy answers if provided
@@ -805,7 +818,7 @@ func (s *Server) UpdateIntakeSurveyResponse(c *gin.Context, surveyResponseId Sur
 			logger.Warn("Foreign key constraint violation updating survey response: %v", updateErr)
 			c.JSON(http.StatusBadRequest, Error{
 				Error:            ErrorError(errcode.InvalidInput),
-				ErrorDescription: "Referenced resource not found (e.g. linked_threat_model_id does not exist)",
+				ErrorDescription: "Referenced resource not found (linked_threat_model_id or project_id does not exist)",
 			})
 			return
 		}
@@ -906,6 +919,10 @@ func (s *Server) PatchIntakeSurveyResponse(c *gin.Context, surveyResponseId Surv
 	// Apply patch operations
 	patched, err := ApplyPatchOperations(*existing, operations)
 	if err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+	if err := ValidateProjectLink(c, patched.ProjectId, existing.ProjectId); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
@@ -1209,6 +1226,10 @@ func (s *Server) PatchTriageSurveyResponse(c *gin.Context, surveyResponseId Surv
 		HandleRequestError(c, err)
 		return
 	}
+	if err := ValidateProjectLink(c, patched.ProjectId, existing.ProjectId); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	if hasStatusChange && patched.Status == nil {
 		HandleRequestError(c, InvalidInputError("Field 'status' cannot be removed"))
@@ -1350,7 +1371,14 @@ func processMappedAnswers(answers []SurveyAnswerRow) mappedAnswerResult {
 
 // createThreatModelFromResponse builds and creates a ThreatModel from a survey
 // response's answers, mapping fields according to mapsToTmField directives.
-func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse) (*ThreatModel, error) {
+// reviewer is the promoting triager; it becomes the threat model's default
+// security reviewer (a second triage may reassign it via PATCH).
+// linkProject reports whether the converting reviewer may link the new threat
+// model to response.ProjectId (CanLinkProject). When false, the threat model
+// is created without the project link and without the project-name fallback,
+// so a response that points at another team's project cannot leak that
+// project's name into a threat model the submitter owns.
+func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse, reviewer *User, linkProject bool) (*ThreatModel, error) {
 	logger := slogging.Get()
 
 	// Step 1: Get all answers
@@ -1379,7 +1407,7 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 	}
 
 	var projectName string
-	if response.ProjectId != nil && GlobalProjectStore != nil {
+	if linkProject && response.ProjectId != nil && GlobalProjectStore != nil {
 		project, err := GlobalProjectStore.Get(ctx, response.ProjectId.String())
 		if err != nil {
 			logger.Warn("failed to load project %s for TM name fallback: %v", response.ProjectId.String(), err)
@@ -1417,9 +1445,10 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 		},
 	}
 
-	// Apply security reviewer rule — reviewer is nil at creation time;
-	// assignment is a separate triage step via PATCH /threat_models/{id}
-	authorizations = ApplySecurityReviewerRule(authorizations, nil)
+	// Apply security reviewer rule — the promoting triager is the default
+	// security reviewer and so receives the owner role (#1301 C4). The
+	// response's ReviewedBy is deliberately not used; it is not reliably set.
+	authorizations = ApplySecurityReviewerRule(authorizations, reviewer)
 
 	// Step 6: Copy confidentiality
 	isConfidential := response.IsConfidential
@@ -1434,7 +1463,7 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 		Description:      mapped.description,
 		IssueUri:         mapped.issueURI,
 		IsConfidential:   isConfidential,
-		SecurityReviewer: nil,
+		SecurityReviewer: reviewer,
 		Status:           &defaultStatus,
 		StatusUpdated:    &now,
 		CreatedAt:        &now,
@@ -1446,8 +1475,8 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 		Threats:          &emptyThreats,
 	}
 
-	// Copy project reference if set
-	if response.ProjectId != nil {
+	// Copy project reference if set and the reviewer may make that link
+	if linkProject && response.ProjectId != nil {
 		tm.ProjectId = response.ProjectId
 	}
 
@@ -1552,7 +1581,20 @@ func (s *Server) CreateThreatModelFromSurveyResponse(c *gin.Context, surveyRespo
 	}
 
 	// Step 5: Create threat model from response
-	createdTM, err := createThreatModelFromResponse(ctx, response)
+	reviewer := user.ToUser()
+	linkProject := false
+	if response.ProjectId != nil {
+		linkProject, err = CanLinkProject(c, *response.ProjectId)
+		if err != nil {
+			HandleRequestError(c, StoreErrorToRequestError(err, "Project not found", "Failed to check project access"))
+			return
+		}
+		if !linkProject {
+			logger.WithContext(c).Warn("survey response %s: reviewer cannot link project %s; creating the threat model without the project link",
+				surveyResponseId.String(), response.ProjectId.String())
+		}
+	}
+	createdTM, err := createThreatModelFromResponse(ctx, response, &reviewer, linkProject)
 	if err != nil {
 		logger.WithContext(c).Error("failed to create threat model from survey response %s: %v", surveyResponseId.String(), err)
 		HandleRequestError(c, WriteErrorToRequestError(err, "Failed to create threat model"))

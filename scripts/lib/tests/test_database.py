@@ -1,15 +1,33 @@
 import dataclasses
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import database  # noqa: E402
-from tmi_common import config_get, get_project_root, load_config  # noqa: E402
+from tmi_common import config_get, load_config  # noqa: E402
 
-# Resolve config-development.yml relative to the project root.
-# get_project_root() is authoritative: it goes 3 levels up from tmi_common.py.
-_DEV_CONFIG = str(get_project_root() / "config-development.yml")
+# config-development.yml and config-test.yml are gitignored, developer-local
+# files, so the tests write their own copies to a temporary directory and never
+# read the real ones (a clean CI checkout has neither, #1305).
+_FIXTURE_DIR = tempfile.TemporaryDirectory(prefix="tmi-test-database-")
+_DEV_CONFIG = str(Path(_FIXTURE_DIR.name) / "config-development.yml")
+_TEST_CONFIG = str(Path(_FIXTURE_DIR.name) / "config-test.yml")
+
+
+def setUpModule():
+    Path(_DEV_CONFIG).write_text(
+        'database:\n  url: "postgres://tmi_dev:dev-fixture-pw@localhost:5432/tmi_dev?sslmode=disable"\n'
+    )
+    Path(_TEST_CONFIG).write_text(
+        'database:\n  url: "postgres://tmi_dev:test-fixture-pw@localhost:5432/tmi_test?sslmode=disable"\n'
+    )
+
+
+def tearDownModule():
+    _FIXTURE_DIR.cleanup()
 
 
 def _parsed_dev_url() -> dict:
@@ -83,7 +101,11 @@ class TestTestProfile(unittest.TestCase):
     def test_test_profile_default_config_is_test_config(self):
         """Called with no explicit config, test_profile must derive its
         connection from config-test.yml (isolated tmi_test DB), not the dev
-        config (#477)."""
+        config (#477). The default path is relative, so run from the fixture
+        directory, which holds a config-test.yml for the tmi_test database."""
+        cwd = os.getcwd()
+        os.chdir(_FIXTURE_DIR.name)
+        self.addCleanup(os.chdir, cwd)
         p = database.test_profile()
         self.assertTrue(
             p.config_path.endswith("config-test.yml"),

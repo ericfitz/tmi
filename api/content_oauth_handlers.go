@@ -110,11 +110,12 @@ func (h *ContentOAuthHandlers) Authorize(c *gin.Context) {
 	if !ok {
 		// Legacy top-level code: tmi-ux branches on it (content-token.service.ts), so it
 		// stays in the Error enum and is repeated in details.code for future migration.
-		c.JSON(http.StatusUnprocessableEntity, gin.H{
-			"error":             string(errcode.DetailContentTokenProviderNotConfigured),
-			"error_description": "content provider is not configured: " + providerID,
-			"details":           gin.H{"code": string(errcode.DetailContentTokenProviderNotConfigured)},
-			"provider_id":       providerID,
+		code := string(errcode.DetailContentTokenProviderNotConfigured)
+		HandleRequestError(c, &RequestError{
+			Status:  http.StatusUnprocessableEntity,
+			Code:    errcode.DetailContentTokenProviderNotConfigured,
+			Message: "content provider is not configured: " + providerID,
+			Details: &ErrorDetails{Code: &code, Context: map[string]any{"provider_id": providerID}},
 		})
 		return
 	}

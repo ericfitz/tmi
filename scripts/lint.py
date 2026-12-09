@@ -97,6 +97,9 @@ def main() -> None:
         cwd=project_root,
     )
 
+    log_info("Linting Arazzo journeys (vacuum, ignore files, operation coverage)...")
+    run_cmd(["bash", "scripts/lint-arazzo-journeys.sh"], cwd=project_root)
+
     log_info("Running golangci-lint...")
     golangci = Path.home() / "go" / "bin" / "golangci-lint"
     run_cmd(

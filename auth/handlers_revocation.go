@@ -131,9 +131,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 		// For JSON, use strict binding that rejects unknown fields
 		if errMsg := strictJSONBindForRevoke(c, &req); errMsg != "" {
 			logger.Warn("Invalid JSON request body: %s", errMsg)
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": errMsg,
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: errMsg,
 			})
 			return
 		}
@@ -141,9 +141,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 		// For form-urlencoded, bind first then check for unknown fields
 		if err := c.ShouldBind(&req); err != nil {
 			// Per RFC 7009 Section 2.2.1: Return 400 for missing token parameter
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error":             string(errcode.InvalidRequest),
-				"error_description": "Missing required 'token' parameter",
+			c.JSON(http.StatusBadRequest, errcode.Body{
+				Error:            errcode.InvalidRequest,
+				ErrorDescription: "Missing required 'token' parameter",
 			})
 			return
 		}
@@ -153,9 +153,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 			for field := range c.Request.PostForm {
 				if !allowedFields[field] {
 					logger.Warn("Unknown field in revocation request: %s", field)
-					c.JSON(http.StatusBadRequest, gin.H{
-						"error":             string(errcode.InvalidRequest),
-						"error_description": fmt.Sprintf("Unknown field in request: %s", field),
+					c.JSON(http.StatusBadRequest, errcode.Body{
+						Error:            errcode.InvalidRequest,
+						ErrorDescription: fmt.Sprintf("Unknown field in request: %s", field),
 					})
 					return
 				}
@@ -166,9 +166,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 	// Validate token field for malicious content
 	if errMsg := validateTokenRevocationField(req.Token, "token"); errMsg != "" {
 		logger.Warn("Invalid token in revocation request: %s", errMsg)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": errMsg,
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: errMsg,
 		})
 		return
 	}
@@ -176,9 +176,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 	// Validate token_type_hint if provided
 	if errMsg := validateTokenTypeHint(req.TokenTypeHint); errMsg != "" {
 		logger.Warn("Invalid token_type_hint in revocation request: %s", errMsg)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": errMsg,
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: errMsg,
 		})
 		return
 	}
@@ -186,9 +186,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 	// Validate client_id if provided
 	if errMsg := validateTokenRevocationField(req.ClientID, "client_id"); errMsg != "" {
 		logger.Warn("Invalid client_id in revocation request: %s", errMsg)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": errMsg,
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: errMsg,
 		})
 		return
 	}
@@ -196,9 +196,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 	// Validate client_secret if provided
 	if errMsg := validateTokenRevocationField(req.ClientSecret, "client_secret"); errMsg != "" {
 		logger.Warn("Invalid client_secret in revocation request: %s", errMsg)
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": errMsg,
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: errMsg,
 		})
 		return
 	}
@@ -233,9 +233,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 				req.ClientID, d.Count, d.RetryAfter, c.ClientIP(),
 			)
 			c.Header("Retry-After", strconv.Itoa(int(d.RetryAfter.Seconds())))
-			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":             string(errcode.RateLimitExceeded),
-				"error_description": "Too many failed authentication attempts; retry later",
+			c.JSON(http.StatusTooManyRequests, errcode.Body{
+				Error:            errcode.RateLimitExceeded,
+				ErrorDescription: "Too many failed authentication attempts; retry later",
 			})
 			return
 		}
@@ -257,9 +257,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 						req.ClientID, d.Count, d.RetryAfter, c.ClientIP(),
 					)
 					c.Header("Retry-After", strconv.Itoa(int(d.RetryAfter.Seconds())))
-					c.JSON(http.StatusTooManyRequests, gin.H{
-						"error":             string(errcode.RateLimitExceeded),
-						"error_description": "Too many failed authentication attempts; retry later",
+					c.JSON(http.StatusTooManyRequests, errcode.Body{
+						Error:            errcode.RateLimitExceeded,
+						ErrorDescription: "Too many failed authentication attempts; retry later",
 					})
 					return
 				}
@@ -269,9 +269,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 
 	if !isAuthenticated {
 		// RFC 7009 Section 2.2.1: 401 for invalid client credentials
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"error":             string(errcode.InvalidClient),
-			"error_description": "Client authentication failed",
+		c.JSON(http.StatusUnauthorized, errcode.Body{
+			Error:            errcode.InvalidClient,
+			ErrorDescription: "Client authentication failed",
 		})
 		return
 	}
@@ -283,9 +283,9 @@ func (h *Handlers) RevokeToken(c *gin.Context) {
 	if err := h.revokeTokenInternal(c.Request.Context(), req.Token, req.TokenTypeHint); errors.Is(err, ErrRevocationStorage) {
 		logger.Error("Token revocation could not be stored: %v", err)
 		c.Header("Retry-After", "30")
-		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error":             string(errcode.TemporarilyUnavailable),
-			"error_description": "Token revocation temporarily unavailable; retry later",
+		c.JSON(http.StatusServiceUnavailable, errcode.Body{
+			Error:            errcode.TemporarilyUnavailable,
+			ErrorDescription: "Token revocation temporarily unavailable; retry later",
 		})
 		return
 	}
@@ -320,9 +320,9 @@ func (h *Handlers) IntrospectToken(c *gin.Context) {
 	}
 
 	if err := c.ShouldBind(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error":             string(errcode.InvalidRequest),
-			"error_description": "Invalid request: token parameter is required",
+		c.JSON(http.StatusBadRequest, errcode.Body{
+			Error:            errcode.InvalidRequest,
+			ErrorDescription: "Invalid request: token parameter is required",
 		})
 		return
 	}

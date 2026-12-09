@@ -4,7 +4,6 @@
     "@stoplight/spectral-cli": "^6.17.1"
   },
   "scripts": {
-    "arazzo:scaffold": "redocly generate-arazzo api-schema/tmi-openapi.json --output-file api-schema/arazzo/scaffolds/base-scaffold.arazzo.yaml",
-    "arazzo:lint": "spectral lint api-schema/tmi.arazzo.yaml --ruleset arazzo-spectral.yaml"
+    "arazzo:lint:journeys": "bash scripts/lint-arazzo-journeys.sh"
   }
 }

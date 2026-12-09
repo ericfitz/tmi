@@ -37,6 +37,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
@@ -218,13 +219,92 @@ TEST_NATS_CONTAINER = "tmi-nats-itest"  # not tmi-nats-test: `make test-workers`
 TEST_NATS_HOST_PORT = "4223"
 
 
-def ensure_test_tls(project_root: Path) -> Path:
-    """Generate the harness PKI once (see test/integration/tlsgen)."""
+TEST_TLS_CERTS = ("ca.crt", "redis.crt", "nats.crt", "client.crt")
+# Every file tlsgen writes; a run that died mid-generate leaves some missing.
+TEST_TLS_FILES = (*TEST_TLS_CERTS, "redis.key", "nats.key", "client.key",
+                  "redis-password", "redis.conf", "secrets.env")
+# Leaf certificates live 30 days (internal/tlsconfig/testpki); rotate when any
+# certificate has less than this left, so no run starts on a cert that expires
+# mid-run (#1303).
+TEST_TLS_ROTATE_WITHIN = timedelta(days=2)
+
+
+def _cert_not_after(path: Path) -> datetime:
+    """Return a PEM certificate's notAfter, via openssl. Raises ValueError."""
+    proc = subprocess.run(
+        ["openssl", "x509", "-noout", "-enddate", "-in", str(path)],
+        check=False, capture_output=True, text=True,
+    )
+    out = proc.stdout.strip()
+    if proc.returncode != 0 or not out.startswith("notAfter="):
+        raise ValueError((proc.stderr.strip().splitlines() or ["openssl could not parse it"])[0])
+    # e.g. "notAfter=Dec  3 07:53:49 2026 GMT"
+    stamp = " ".join(out.removeprefix("notAfter=").split())
+    return datetime.strptime(stamp, "%b %d %H:%M:%S %Y GMT").replace(tzinfo=UTC)
+
+
+def cert_expiry_problem(tls_dir: Path, within: timedelta = TEST_TLS_ROTATE_WITHIN,
+                        now: datetime | None = None) -> str | None:
+    """Name the first harness file that is missing, or certificate that is
+    unreadable, expired, or expires within `within`; None when all are good."""
+    now = now or datetime.now(UTC)
+    for name in TEST_TLS_FILES:
+        if not (tls_dir / name).exists():
+            return f"{name} is missing"
+    for name in TEST_TLS_CERTS:
+        path = tls_dir / name
+        try:
+            not_after = _cert_not_after(path)
+        except (OSError, ValueError) as exc:
+            return f"{name} is unreadable: {exc}"
+        when = not_after.strftime("%Y-%m-%d %H:%M:%S UTC")
+        if not_after <= now:
+            return f"{name} expired {when}"
+        if not_after - now < within:
+            hours = int(within.total_seconds() // 3600)
+            return f"{name} expires {when} (within {hours}h)"
+    return None
+
+
+def ensure_test_tls(project_root: Path) -> Path | None:
+    """Return the harness PKI directory (see test/integration/tlsgen), or None.
+
+    Generates it when absent. When any file is missing, or any certificate is
+    expired, unreadable or close to expiry, deletes the directory. Before every
+    generate it removes the test Redis and NATS containers, which mount the old
+    material.
+    The result is checked again; a PKI that is still not usable fails the
+    preflight with the offending file named, instead of 503s mid-run (#1303).
+    """
     tls_dir = project_root / TEST_TLS_DIR
-    if not (tls_dir / "ca.crt").exists():
+    scripts_dir = project_root / "scripts"
+    if shutil.which("openssl") is None:
+        # Without it every certificate reads as unreadable, which would rotate a
+        # good PKI on every run.
+        log_error("openssl is not on PATH; the harness needs it to check certificate expiry")
+        return None
+    try:
+        if tls_dir.exists():
+            problem = cert_expiry_problem(tls_dir)
+            if problem is None:
+                return tls_dir
+            log_warn(f"Rotating harness TLS material in {TEST_TLS_DIR}: {problem}")
+            shutil.rmtree(tls_dir)
+        # Containers from an earlier PKI (rotated, or a directory someone
+        # removed) would keep its cert and password; remove them first.
+        for script in ("manage-redis.py", "manage-nats.py"):
+            subprocess.run(["uv", "run", str(scripts_dir / script), "--test", "clean"],
+                           cwd=str(project_root), check=True, capture_output=True)
         log_info(f"Generating harness TLS material in {TEST_TLS_DIR}")
         subprocess.run(["go", "run", "./tlsgen", "-out", str(tls_dir)],
                        cwd=str(project_root / "test" / "integration"), check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        log_error(f"Could not prepare harness TLS material in {TEST_TLS_DIR}: {exc}")
+        return None
+    problem = cert_expiry_problem(tls_dir)
+    if problem is not None:
+        log_error(f"Harness TLS preflight failed ({TEST_TLS_DIR}): {problem}")
+        return None
     return tls_dir
 
 
@@ -443,6 +523,8 @@ def run_pg(project_root: Path, log_path: str) -> tuple[int, str | None]:
     database.migrate(profile)
 
     tls_dir = ensure_test_tls(project_root)
+    if tls_dir is None:
+        return 1, None
     if not ensure_redis(project_root, tls_dir):
         return 1, None
     if not ensure_nats(project_root, tls_dir):

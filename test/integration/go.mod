@@ -7,7 +7,7 @@ replace github.com/ericfitz/tmi => ../..
 require (
 	github.com/ericfitz/tmi v0.0.0-00010101000000-000000000000
 	github.com/getkin/kin-openapi v0.153.0
-	github.com/godror/godror v0.53.0
+	github.com/godror/godror v0.54.0
 	github.com/google/uuid v1.6.0
 	github.com/lib/pq v1.12.3
 	github.com/nats-io/nats.go v1.56.0

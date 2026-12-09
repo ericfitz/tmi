@@ -239,17 +239,30 @@ jobs:
         env:
           # Pin ericfitz/skills to a reviewed commit so the high-privilege agent
           # run below cannot execute an unreviewed change to the skill. Bump this
-          # SHA deliberately when adopting skill updates.
-          # This pinned SHA predates the deps->dependencies rename, so the copy path below stays deps/skills/bump; switch it to dependencies/skills/bump when bumping the SHA.
-          SKILL_SHA: "804ee39f7d594e896f6dab8501b59cb92556b8df"
+          # SHA deliberately when adopting skill updates. Pin only commits on
+          # ericfitz/skills main: a commit reachable only from a deleted branch
+          # is eventually dropped by GitHub and breaks this step (#1333).
+          SKILL_SHA: "d6b56553395b4d6796b5e99490dff2429e5438b9"
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
           git clone --filter=blob:none https://github.com/ericfitz/skills "$tmp/skills"
           git -C "$tmp/skills" checkout -q "$SKILL_SHA"
+          # The skill runs ${CLAUDE_PLUGIN_ROOT}/scripts/bump.py, so vendor the
+          # whole plugin outside the checkout (the agent commits from the repo)
+          # and point the skill's plugin-root references at it.
+          plugin="$RUNNER_TEMP/dependencies-plugin"
+          rm -rf "$plugin"
+          cp -R "$tmp/skills/dependencies" "$plugin"
+          test -f "$plugin/scripts/bump.py"
           mkdir -p .claude/skills/bump
-          cp -R "$tmp/skills/deps/skills/bump/." .claude/skills/bump/
-          test -f .claude/skills/bump/SKILL.md && echo "skill vendored @ $SKILL_SHA"
+          cp -R "$plugin/skills/bump/." .claude/skills/bump/
+          sed -i "s|\${CLAUDE_PLUGIN_ROOT}|${plugin}|g" .claude/skills/bump/SKILL.md
+          if grep -q 'CLAUDE_PLUGIN_ROOT}' .claude/skills/bump/SKILL.md; then
+            echo "::error::Unresolved CLAUDE_PLUGIN_ROOT left in the vendored SKILL.md."
+            exit 1
+          fi
+          echo "skill vendored @ $SKILL_SHA; plugin root $plugin"
 
       - name: Create working branch
         id: wb
