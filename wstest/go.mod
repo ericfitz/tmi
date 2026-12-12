@@ -2,6 +2,8 @@ module github.com/ericfitz/tmi/wstest
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/ericfitz/tmi v0.0.0-20251211043053-281d11fe6c41
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674

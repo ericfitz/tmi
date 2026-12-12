@@ -306,8 +306,16 @@ jobs:
             exit 0
           fi
           git diff --exit-code HEAD -- go.mod go.sum test/integration/go.{mod,sum} wstest/go.{mod,sum}
+          # A local replace does not propagate the root toolchain directive.
+          toolchain=$(awk '$1 == "toolchain" {print $2}' go.mod)
           for module in test/integration wstest; do
-            (cd "$module" && go mod tidy)
+            (
+              cd "$module"
+              go mod tidy
+              if [[ -n "$toolchain" ]]; then
+                go mod edit -toolchain="$toolchain"
+              fi
+            )
           done
           bash scripts/check-nested-modules.sh
           git add -- test/integration/go.{mod,sum} wstest/go.{mod,sum}
