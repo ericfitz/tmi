@@ -242,7 +242,7 @@ jobs:
           # SHA deliberately when adopting skill updates. Pin only commits on
           # ericfitz/skills main: a commit reachable only from a deleted branch
           # is eventually dropped by GitHub and breaks this step (#1333).
-          SKILL_SHA: "d6b56553395b4d6796b5e99490dff2429e5438b9"
+          SKILL_SHA: "86a62f6f37326049e66c51c7a8325e236dd75e07"
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
@@ -292,6 +292,36 @@ jobs:
           claude -p "Run the dependency bump skill (/bump) on the CURRENT checked-out git branch ONLY. You are running UNATTENDED in CI under a STRICT scope. DO: apply only safe patch/minor dependency updates; run the project build/test/lint; bisect out any update that breaks them; make exactly ONE local commit with the safe updates; then STOP. DO NOT: push; run any session-completion / 'landing the plane' / end-of-session workflow; file or close GitHub issues; run a security review; open a pull request; switch branches; ask questions. A separate CI step handles pushing and the PR. If there are no safe updates, make NO commit and say so. Finally, print the manual-review plan for anything not auto-applied." \
             --dangerously-skip-permissions \
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep" | tee /tmp/bump-plan.txt
+
+      # Both consumers replace the root module with the checkout. The bump
+      # skill operates on the root only, so refresh their build lists before
+      # minting a push token. Keep the PR check read-only for all contributors.
+      - name: Synchronize and verify nested Go modules
+        env:
+          BASE: ${{ steps.wb.outputs.base }}
+          GOWORK: 'off'
+        run: |
+          set -euo pipefail
+          if git diff --quiet "origin/${BASE}" HEAD -- go.mod go.sum; then
+            exit 0
+          fi
+          git diff --exit-code HEAD -- go.mod go.sum test/integration/go.{mod,sum} wstest/go.{mod,sum}
+          # A local replace does not propagate the root toolchain directive.
+          toolchain=$(awk '$1 == "toolchain" {print $2}' go.mod)
+          for module in test/integration wstest; do
+            (
+              cd "$module"
+              go mod tidy
+              if [[ -n "$toolchain" ]]; then
+                go mod edit -toolchain="$toolchain"
+              fi
+            )
+          done
+          bash scripts/check-nested-modules.sh
+          git add -- test/integration/go.{mod,sum} wstest/go.{mod,sum}
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(deps): tidy nested Go modules" -- test/integration/go.{mod,sum} wstest/go.{mod,sum}
+          fi
 
       # Minted AFTER the agent step so the write-capable token never exists while
       # the --dangerously-skip-permissions agent is running. Ephemeral (~1h),
