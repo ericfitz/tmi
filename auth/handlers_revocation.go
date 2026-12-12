@@ -466,50 +466,25 @@ func strictJSONBindForRevoke(c *gin.Context, target any) string {
 // so we need to manually detect this.
 func detectDuplicateJSONKeys(data []byte) string {
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
-
-	// Use Token() to read tokens and track keys
-	keys := make(map[string]bool)
-	depth := 0
-
-	for {
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return ""
+	}
+	seen := make(map[string]struct{})
+	for decoder.More() {
 		token, err := decoder.Token()
-		if err == io.EOF {
-			break
+		key, ok := token.(string)
+		if err != nil || !ok {
+			return ""
+		} // The strict decoder reports syntax errors.
+		if _, duplicate := seen[key]; duplicate {
+			return "Invalid JSON: duplicate key"
 		}
-		if err != nil {
-			// Let the main decoder handle syntax errors
+		seen[key] = struct{}{}
+		// Consume exactly one complete value, including nested arrays or objects.
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
 			return ""
 		}
-
-		switch t := token.(type) {
-		case json.Delim:
-			switch t {
-			case '{':
-				if depth == 0 {
-					// Reset keys for the root object
-					keys = make(map[string]bool)
-				}
-				depth++
-			case '}':
-				depth--
-			case '[':
-				depth++
-			case ']':
-				depth--
-			}
-		case string:
-			// This could be a key (if we just entered an object) or a value
-			// We only check for duplicates at the root level (depth == 1)
-			if depth == 1 {
-				// Check if next token is a value (meaning this string was a key)
-				// We track all strings at depth 1 as potential keys
-				if keys[t] {
-					return fmt.Sprintf("Invalid JSON: duplicate key '%s'", t)
-				}
-				keys[t] = true
-			}
-		}
 	}
-
 	return ""
 }

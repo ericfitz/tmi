@@ -92,7 +92,6 @@ func (s *Server) CreateTimmyChatSession(c *gin.Context, threatModelId ThreatMode
 		ctx, userID, threatModelId.String(), title, progressCb,
 	)
 	if createErr != nil {
-		logger.Error("Failed to create Timmy session: %v", createErr)
 		sendTimmyError(c, sse, "session_creation_failed", createErr)
 		return
 	}
@@ -354,7 +353,6 @@ func (s *Server) CreateTimmyChatMessage(c *gin.Context, threatModelId ThreatMode
 		llmCtx, sessionId.String(), userID, req.Content, tokenCb, statusCb,
 	)
 	if handleErr != nil {
-		logger.Error("Failed to handle Timmy message: %v", handleErr)
 		sendTimmyError(c, sse, "message_failed", handleErr)
 		return
 	}
@@ -669,8 +667,8 @@ const timmyDefaultClientErrorMessage = "The request could not be completed"
 // (progress/token events), fall back to an SSE error event.
 //
 // Only RequestErrors (curated, client-safe messages) reach the client as-is.
-// Any other error is replaced by a fixed code-specific message; the full
-// error is logged with identifiers only.
+// Any other error is replaced by a fixed code-specific message; log only identifiers,
+// the outcome and the error type. Provider text can contain private input.
 func sendTimmyError(c *gin.Context, sse *SSEWriter, code string, err error) {
 	logger := slogging.Get().WithContext(c)
 	var reqErr *RequestError
@@ -683,7 +681,7 @@ func sendTimmyError(c *gin.Context, sse *SSEWriter, code string, err error) {
 	if curated {
 		clientMsg = reqErr.Message
 	} else {
-		logger.Error("Timmy: %s: session_id=%s threat_model_id=%s error=%v",
+		logger.Error("Timmy: %s: session_id=%s threat_model_id=%s error_class=%T",
 			code, c.Param("session_id"), c.Param("threat_model_id"), err)
 	}
 
