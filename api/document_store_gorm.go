@@ -298,6 +298,9 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 		return 0, err
 	}
 
+	// A patched snapshot may carry the old version. Only cache a known
+	// committed version. Unversioned entries are refreshed on the next read.
+	document.Version = responseVersion(newVersion)
 	// Mirror the stored timestamps onto the struct before it is cached — see
 	// the matching note in repository_store_gorm.go.
 	document.CreatedAt = &stored.CreatedAt
@@ -310,9 +313,6 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 		}
 	}
 
-	// A patched snapshot may carry the old version. Only cache a known
-	// committed version. Unversioned entries are refreshed on the next read.
-	document.Version = responseVersion(newVersion)
 	// Update cache
 	if s.cache != nil {
 		if cacheErr := s.cache.CacheDocument(ctx, document); cacheErr != nil {
