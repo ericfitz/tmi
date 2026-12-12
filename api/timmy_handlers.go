@@ -680,10 +680,8 @@ func sendTimmyError(c *gin.Context, sse *SSEWriter, code string, err error) {
 	}
 	if curated {
 		clientMsg = reqErr.Message
-	} else {
-		logger.Error("Timmy: %s: session_id=%s threat_model_id=%s error_class=%T",
-			code, c.Param("session_id"), c.Param("threat_model_id"), err)
 	}
+	logger.Error("Timmy: %s: session_id=%s threat_model_id=%s %s", code, c.Param("session_id"), c.Param("threat_model_id"), timmyFailureOutcome(err))
 
 	if !c.Writer.Written() {
 		c.Writer.Header().Del("X-Accel-Buffering")
@@ -853,4 +851,20 @@ func toFloat32(v any) float32 {
 	default:
 		return 0
 	}
+}
+
+func timmyFailureOutcome(err error) string {
+	var req *RequestError
+	if errors.As(err, &req) {
+		return fmt.Sprintf("status=%d code=%s", req.Status, req.Code)
+	}
+	operation := "unknown"
+	var op *timmyOperationError
+	if errors.As(err, &op) {
+		operation = op.operation
+	}
+	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
+		err = inner
+	}
+	return fmt.Sprintf("operation=%q error_class=%T", operation, err)
 }

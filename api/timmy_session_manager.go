@@ -172,7 +172,7 @@ func (sm *TimmySessionManager) CreateSession(
 	sources, skipped, err := sm.snapshotSources(ctx, threatModelID)
 	snapshotSpan.End()
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to snapshot sources: %w", err)
+		return nil, nil, &timmyOperationError{operation: "failed to snapshot sources", cause: err}
 	}
 	if progress != nil {
 		progress("snapshot", "", "", 100, fmt.Sprintf("found %d entities", len(sources)))
@@ -181,7 +181,7 @@ func (sm *TimmySessionManager) CreateSession(
 	// Serialize snapshot to JSON
 	snapshotJSON, err := json.Marshal(sources)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to marshal source snapshot: %w", err)
+		return nil, nil, &timmyOperationError{operation: "failed to marshal source snapshot", cause: err}
 	}
 
 	// Create session record
@@ -194,7 +194,7 @@ func (sm *TimmySessionManager) CreateSession(
 	}
 
 	if err := GlobalTimmySessionStore.Create(ctx, session); err != nil {
-		return nil, nil, fmt.Errorf("failed to create session: %w", err)
+		return nil, nil, &timmyOperationError{operation: "failed to create session", cause: err}
 	}
 
 	logger.Info("Created Timmy session %s for user %s on threat model %s with %d sources",
@@ -272,7 +272,7 @@ func (sm *TimmySessionManager) HandleMessage(
 	// Get next sequence number
 	seq, err := GlobalTimmyMessageStore.GetNextSequence(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get next sequence: %w", err)
+		return nil, &timmyOperationError{operation: "failed to get next sequence", cause: err}
 	}
 
 	// Persist user message
@@ -283,7 +283,7 @@ func (sm *TimmySessionManager) HandleMessage(
 		Sequence:  seq,
 	}
 	if err := GlobalTimmyMessageStore.Create(ctx, userMsg); err != nil {
-		return nil, fmt.Errorf("failed to persist user message: %w", err)
+		return nil, &timmyOperationError{operation: "failed to persist user message", cause: err}
 	}
 
 	// Build Tier 1 and Tier 2 context
@@ -344,13 +344,13 @@ func (sm *TimmySessionManager) HandleMessage(
 	emitStatus("waiting_for_llm", "", "", "")
 	responseText, tokenCount, err := sm.llmService.GenerateStreamingResponse(ctx, systemPrompt, llmMessages, onToken)
 	if err != nil {
-		return nil, fmt.Errorf("LLM generation failed: %w", err)
+		return nil, &timmyOperationError{operation: "LLM generation failed", cause: err}
 	}
 
 	// Persist assistant message
 	assistantSeq, err := GlobalTimmyMessageStore.GetNextSequence(ctx, sessionID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get next sequence for assistant message: %w", err)
+		return nil, &timmyOperationError{operation: "failed to get next sequence for assistant message", cause: err}
 	}
 
 	assistantMsg := &models.TimmyMessage{
@@ -361,7 +361,7 @@ func (sm *TimmySessionManager) HandleMessage(
 		Sequence:   assistantSeq,
 	}
 	if err := GlobalTimmyMessageStore.Create(ctx, assistantMsg); err != nil {
-		return nil, fmt.Errorf("failed to persist assistant message: %w", err)
+		return nil, &timmyOperationError{operation: "failed to persist assistant message", cause: err}
 	}
 
 	// Auto-generate session title from the first user message (#394).
@@ -1050,3 +1050,13 @@ func (sm *TimmySessionManager) getConversationHistory(ctx context.Context, sessi
 
 	return result, nil
 }
+
+// Keep the operation separate from provider text so diagnostics never need
+// to parse or log the wrapped message.
+type timmyOperationError struct {
+	operation string
+	cause     error
+}
+
+func (e *timmyOperationError) Error() string { return e.operation + ": " + e.cause.Error() }
+func (e *timmyOperationError) Unwrap() error { return e.cause }

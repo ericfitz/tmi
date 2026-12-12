@@ -684,3 +684,15 @@ func TestSendTimmyError_DoesNotLeakUpstreamError(t *testing.T) {
 		assert.Contains(t, w.Body.String(), timmyDefaultClientErrorMessage)
 	})
 }
+
+func TestTimmyFailureOutcome(t *testing.T) {
+	const secret = "private provider response"
+	wrapped := &timmyOperationError{operation: "LLM generation failed", cause: fmt.Errorf("wrapped: %w", errors.New(secret))}
+	outcome := timmyFailureOutcome(wrapped)
+	require.Contains(t, outcome, "LLM generation failed")
+	require.NotContains(t, outcome, "wrapError")
+	require.NotContains(t, outcome, secret)
+	curated := timmyFailureOutcome(ForbiddenError(secret))
+	require.Contains(t, curated, "status=403")
+	require.NotContains(t, curated, secret)
+}
