@@ -166,6 +166,11 @@ func (s *Server) GetTeam(c *gin.Context, teamId openapi_types.UUID) {
 		return
 	}
 
+	if team == nil {
+		HandleRequestError(c, NotFoundError("Team not found"))
+		return
+	}
+
 	// Load notes for the team (non-sharable notes only visible to privileged users)
 	if GlobalTeamNoteStore != nil {
 		privileged := isPrivilegedUser(c)
@@ -178,6 +183,7 @@ func (s *Server) GetTeam(c *gin.Context, teamId openapi_types.UUID) {
 		}
 	}
 
+	setReadETag(c, team.Version)
 	c.JSON(http.StatusOK, team)
 }
 

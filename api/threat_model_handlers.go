@@ -117,6 +117,7 @@ func (h *ThreatModelHandler) GetThreatModelByID(c *gin.Context) {
 		return
 	}
 
+	setReadETag(c, tm.Version)
 	c.JSON(http.StatusOK, tm)
 }
 

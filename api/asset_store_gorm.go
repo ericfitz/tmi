@@ -779,9 +779,10 @@ func (s *GormAssetRepository) toGormModel(asset *Asset, threatModelID string) *m
 func (s *GormAssetRepository) toAPIModel(gm *models.Asset) *Asset {
 	alias := gm.Alias
 	asset := &Asset{
-		Name:  string(gm.Name),
-		Type:  AssetType(gm.Type),
-		Alias: &alias,
+		Version: responseVersion(gm.Version),
+		Name:    string(gm.Name),
+		Type:    AssetType(gm.Type),
+		Alias:   &alias,
 	}
 
 	if gm.ID != "" {

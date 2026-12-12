@@ -220,6 +220,7 @@ func TestGetProject(t *testing.T) {
 		projectStore := newMockProjectStore()
 		seedProjectInStore(projectStore, testProjectID, "Test Project", testTeamID)
 		saveTeamProjectStores(t, nil, projectStore)
+		projectStore.projects[testProjectID].Version = responseVersion(7)
 
 		db := setupTestTeamAuthDB(t)
 		seedTeamAuthData(t, db, testTeamID, testUserUUID)
@@ -232,6 +233,7 @@ func TestGetProject(t *testing.T) {
 		server.GetProject(c, projectUUID)
 
 		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, `"7"`, w.Header().Get("ETag"))
 		var project Project
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &project))
 		assert.Equal(t, "Test Project", project.Name)

@@ -956,6 +956,7 @@ func (s *GormDocumentRepository) modelToAPI(model *models.Document) *Document {
 	timmyEnabled := model.TimmyEnabled.Bool()
 	alias := model.Alias
 	doc := &Document{
+		Version:         responseVersion(model.Version),
 		Id:              &id,
 		Name:            string(model.Name),
 		Uri:             string(model.URI),

@@ -239,6 +239,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramByID(c *gin.Context, threatModelId
 		}{}
 	}
 
+	setReadETag(c, diagram.Version)
 	c.JSON(http.StatusOK, diagram)
 }
 

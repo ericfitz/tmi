@@ -341,6 +341,7 @@ func (h *DocumentSubResourceHandler) GetDocument(c *gin.Context) {
 	}
 
 	logger.Debug("Successfully retrieved document %s", documentID)
+	setReadETag(c, document.Version)
 	c.JSON(http.StatusOK, document)
 }
 

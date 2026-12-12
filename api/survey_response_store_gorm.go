@@ -952,6 +952,7 @@ func (s *GormSurveyResponseStore) modelToAPI(model *models.SurveyResponse) (*Sur
 
 	templateVersion := string(model.TemplateVersion)
 	response := &SurveyResponse{
+		Version:       responseVersion(model.Version),
 		Id:            &id,
 		SurveyId:      surveyID,
 		SurveyVersion: &templateVersion,

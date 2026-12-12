@@ -815,6 +815,7 @@ func (s *GormProjectStore) recordToAPI(record *models.ProjectRecord, responsible
 	teamID := uuid.MustParse(string(record.TeamID))
 
 	project := &Project{
+		Version:     responseVersion(record.Version),
 		Id:          &projectID,
 		Name:        string(record.Name),
 		Description: record.Description.Ptr(),
