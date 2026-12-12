@@ -92,6 +92,12 @@ func (s *GormDocumentRepository) Create(ctx context.Context, document *Document,
 		if err := tx.Create(&model).Error; err != nil {
 			return dberrors.Classify(err)
 		}
+		if document.Metadata != nil {
+			if err := saveEntityMetadata(tx, "document", string(model.ID), *document.Metadata); err != nil {
+				return dberrors.Classify(err)
+			}
+		}
+
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
@@ -102,14 +108,6 @@ func (s *GormDocumentRepository) Create(ctx context.Context, document *Document,
 	// Update API object with timestamps from database
 	document.CreatedAt = &model.CreatedAt
 	document.ModifiedAt = &model.ModifiedAt
-
-	// Save metadata if present
-	if document.Metadata != nil && len(*document.Metadata) > 0 {
-		if err := s.saveMetadata(ctx, document.Id.String(), *document.Metadata); err != nil {
-			logger.Error("Failed to save document metadata: %v", err)
-			// Don't fail the request if metadata saving fails
-		}
-	}
 
 	// Cache the new document
 	if s.cache != nil {
@@ -257,6 +255,7 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 	// Document fields are already validated via OpenAPI middleware before reaching here.
 	var newVersion int
 	var stored models.Document
+	var preserved []Metadata
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
 		if expectedVersion != nil {
 			v, casErr := CheckAndBumpVersion(ctx, tx, models.Document{}.TableName(), document.Id.String(), *expectedVersion)
@@ -289,7 +288,13 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 			First(&stored, "id = ?", document.Id.String()).Error; err != nil {
 			return dberrors.Classify(err)
 		}
-		return nil
+		if document.Metadata != nil {
+			return deleteAndSaveEntityMetadata(tx, "document", document.Id.String(), *document.Metadata)
+		}
+		var readErr error
+		preserved, readErr = loadEntityMetadata(tx, "document", document.Id.String())
+		return readErr
+
 	})
 	if err != nil {
 		if !errors.Is(err, ErrDocumentNotFound) {
@@ -303,13 +308,9 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 	document.CreatedAt = &stored.CreatedAt
 	document.ModifiedAt = &stored.ModifiedAt
 
-	// Update metadata if present
-	if document.Metadata != nil {
-		if err := s.updateMetadata(ctx, document.Id.String(), *document.Metadata); err != nil {
-			logger.Error("Failed to update document metadata: %v", err)
-		}
+	if document.Metadata == nil {
+		document.Metadata = &preserved
 	}
-
 	// Update cache
 	if s.cache != nil {
 		if cacheErr := s.cache.CacheDocument(ctx, document); cacheErr != nil {
@@ -565,6 +566,12 @@ func (s *GormDocumentRepository) BulkCreate(ctx context.Context, documents []Doc
 				logger.Error("Failed to bulk create document %d: %v", i, err)
 				return dberrors.Classify(err)
 			}
+			if document.Metadata != nil {
+				if err := saveEntityMetadata(tx, "document", string(model.ID), *document.Metadata); err != nil {
+					return dberrors.Classify(err)
+				}
+			}
+
 			// Mirror the allocated alias and stored timestamps back into the
 			// API-level slice (#1150).
 			document.Alias = &alias
@@ -609,6 +616,8 @@ func (s *GormDocumentRepository) patch(ctx context.Context, id string, operation
 		return nil, 0, err
 	}
 	*document = patched
+	// PATCH excludes metadata. Never write a stale copy from the initial read.
+	document.Metadata = nil
 
 	// Get threat model ID for update
 	threatModelID, err := s.getDocumentThreatModelID(ctx, id)
@@ -989,20 +998,6 @@ func (s *GormDocumentRepository) modelToAPI(model *models.Document) *Document {
 // loadMetadata loads metadata for a document
 func (s *GormDocumentRepository) loadMetadata(ctx context.Context, documentID string) ([]Metadata, error) {
 	return loadEntityMetadata(s.db.WithContext(ctx), "document", documentID)
-}
-
-// saveMetadata saves metadata for a document
-func (s *GormDocumentRepository) saveMetadata(ctx context.Context, documentID string, metadata []Metadata) error {
-	return saveEntityMetadata(s.db.WithContext(ctx), "document", documentID, metadata)
-}
-
-// updateMetadata updates metadata for a document
-func (s *GormDocumentRepository) updateMetadata(ctx context.Context, documentID string, metadata []Metadata) error {
-	// One transaction so a failed insert rolls back the delete instead of
-	// committing a bare metadata wipe (#670).
-	return authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
-		return deleteAndSaveEntityMetadata(tx, "document", documentID, metadata)
-	})
 }
 
 // documentPatchablePaths are the document fields a JSON Patch may change:
