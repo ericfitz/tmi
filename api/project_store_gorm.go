@@ -59,7 +59,7 @@ type ProjectFilters struct {
 type ProjectStoreInterface interface {
 	Create(ctx context.Context, project *Project, userInternalUUID string) (*Project, error)
 	Get(ctx context.Context, id string) (*Project, error)
-	Update(ctx context.Context, id string, project *Project, userInternalUUID string) (*Project, error)
+	UpdateAuthorized(ctx context.Context, id string, project *Project, user string, expected int, access projectWriteAccess) (*Project, int, error)
 	Delete(ctx context.Context, id string) error
 	List(ctx context.Context, limit, offset int, filters *ProjectFilters, userInternalUUID string, isAdmin bool) ([]ProjectListItem, int, error)
 	GetTeamID(ctx context.Context, projectID string) (string, error)
@@ -222,21 +222,28 @@ func (s *GormProjectStore) getWith(db *gorm.DB, id string) (*Project, error) {
 
 // update runs the project content write inside one retryable transaction,
 // CAS-guarded first when expectedVersion is non-nil (#594).
-func (s *GormProjectStore) update(ctx context.Context, id string, project *Project, userInternalUUID string, expectedVersion *int) (*Project, int, error) {
+func (s *GormProjectStore) update(ctx context.Context, id string, project *Project, userInternalUUID string, expectedVersion *int, access *projectWriteAccess) (*Project, int, error) {
 	logger := slogging.Get()
 
-	// Check that the project exists
-	var existing models.ProjectRecord
-	if err := s.db.WithContext(ctx).First(&existing, ColumnMap(s.db.Name(), map[string]any{"id": id})).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, 0, ErrProjectNotFound
+	// HTTP writes already read the source during authorization.
+	var source string
+	if access != nil {
+		source = access.source
+	} else {
+		// Check that the project exists
+		var existing models.ProjectRecord
+		if err := s.db.WithContext(ctx).First(&existing, ColumnMap(s.db.Name(), map[string]any{"id": id})).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, 0, ErrProjectNotFound
+			}
+			return nil, 0, dberrors.Classify(err)
 		}
-		return nil, 0, dberrors.Classify(err)
-	}
 
+		source = string(existing.TeamID)
+	}
 	// Validate team_id if changed
 	newTeamID := project.TeamId.String()
-	if newTeamID != string(existing.TeamID) {
+	if newTeamID != source {
 		var teamCount int64
 		if err := s.db.WithContext(ctx).Model(&models.TeamRecord{}).
 			Where(ColumnMap(s.db.Name(), map[string]any{"id": newTeamID})).
@@ -287,11 +294,25 @@ func (s *GormProjectStore) update(ctx context.Context, id string, project *Proje
 		}
 		updates["status"] = projectStatusToString(project.Status)
 
-		if err := tx.Model(&models.ProjectRecord{}).
-			Where(ColumnMap(tx.Name(), map[string]any{"id": id})).
-			Updates(updates).Error; err != nil {
-			logger.Error("failed to update project: id=%s, error=%v", id, err)
-			return dberrors.Classify(err)
+		// Recheck the authorized source and both memberships in the UPDATE itself.
+		// A stale grant rolls back the version bump and all dependent writes.
+		write := tx.Model(&models.ProjectRecord{}).Where(ColumnMap(tx.Name(), map[string]any{"id": id, "team_id": source}))
+		if access != nil && !access.admin {
+			teams := []string{source}
+			if newTeamID != source {
+				teams = append(teams, newTeamID)
+			}
+			for _, team := range teams {
+				membership := tx.Model(&models.TeamMemberRecord{}).Select("1").Where(ColumnMap(tx.Name(), map[string]any{"team_id": team, "user_internal_uuid": userInternalUUID}))
+				write = write.Where("EXISTS (?)", membership)
+			}
+		}
+		result := write.Updates(updates)
+		if result.Error != nil {
+			return dberrors.Classify(result.Error)
+		}
+		if result.RowsAffected == 0 {
+			return ForbiddenError("Project ownership or team membership changed")
 		}
 
 		// Delete and recreate responsible parties
@@ -342,14 +363,14 @@ func (s *GormProjectStore) update(ctx context.Context, id string, project *Proje
 
 // Update updates an existing project
 func (s *GormProjectStore) Update(ctx context.Context, id string, project *Project, userInternalUUID string) (*Project, error) {
-	result, _, err := s.update(ctx, id, project, userInternalUUID, nil)
+	result, _, err := s.update(ctx, id, project, userInternalUUID, nil, nil)
 	return result, err
 }
 
 // UpdateWithVersion updates a project guarded by a same-transaction
 // optimistic-lock CAS (#594).
 func (s *GormProjectStore) UpdateWithVersion(ctx context.Context, id string, project *Project, userInternalUUID string, expectedVersion int) (*Project, int, error) {
-	return s.update(ctx, id, project, userInternalUUID, &expectedVersion)
+	return s.update(ctx, id, project, userInternalUUID, &expectedVersion, nil)
 }
 
 // Delete removes a project by ID
@@ -976,4 +997,9 @@ func parseTimestamp(s string) (time.Time, error) {
 		}
 	}
 	return time.Time{}, fmt.Errorf("unable to parse timestamp: %s", s)
+}
+
+// UpdateAuthorized applies the source and membership predicates on every retry.
+func (s *GormProjectStore) UpdateAuthorized(ctx context.Context, id string, project *Project, user string, expected int, access projectWriteAccess) (*Project, int, error) {
+	return s.update(ctx, id, project, user, &expected, &access)
 }

@@ -205,19 +205,8 @@ func (s *Server) UpdateProject(c *gin.Context, projectId openapi_types.UUID, _ U
 		return
 	}
 
-	// Authorization check via team membership
-	authorized, err := IsProjectTeamMemberOrAdmin(ctx, projectId.String(), userUUID, c)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			HandleRequestError(c, NotFoundError("Project not found"))
-			return
-		}
-		logger.Error("Failed to check project authorization: %v", err)
-		HandleRequestError(c, ServerError("Failed to check authorization"))
-		return
-	}
-	if !authorized {
-		HandleRequestError(c, ForbiddenError("You must be a team member or administrator to update this project"))
+	access, ok := authorizeProjectWrite(c, projectId.String(), userUUID)
+	if !ok {
 		return
 	}
 
@@ -253,13 +242,13 @@ func (s *Server) UpdateProject(c *gin.Context, projectId openapi_types.UUID, _ U
 		return
 	}
 
-	var result *Project
-	var projectNewVersion int
-	if vstore, ok := GlobalProjectStore.(versionedProjectUpdater); ok && hasVersion {
-		result, projectNewVersion, err = vstore.UpdateWithVersion(ctx, projectId.String(), &project, userUUID, expectedVersion)
-	} else {
-		result, err = GlobalProjectStore.Update(ctx, projectId.String(), &project, userUUID)
+	if !access.authorizeDestination(c, project.TeamId.String(), userUUID) {
+		return
 	}
+	if !hasVersion {
+		expectedVersion = VersionWildcard
+	}
+	result, projectNewVersion, err := GlobalProjectStore.UpdateAuthorized(ctx, projectId.String(), &project, userUUID, expectedVersion, access)
 	if err != nil {
 		if mapped := MapOptimisticLockError(err, "Project not found"); mapped != nil {
 			HandleRequestError(c, mapped)
@@ -298,19 +287,8 @@ func (s *Server) PatchProject(c *gin.Context, projectId openapi_types.UUID, _ Pa
 		return
 	}
 
-	// Authorization check via team membership
-	authorized, err := IsProjectTeamMemberOrAdmin(ctx, projectId.String(), userUUID, c)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			HandleRequestError(c, NotFoundError("Project not found"))
-			return
-		}
-		logger.Error("Failed to check project authorization: %v", err)
-		HandleRequestError(c, ServerError("Failed to check authorization"))
-		return
-	}
-	if !authorized {
-		HandleRequestError(c, ForbiddenError("You must be a team member or administrator to update this project"))
+	access, ok := authorizeProjectWrite(c, projectId.String(), userUUID)
+	if !ok {
 		return
 	}
 
@@ -360,13 +338,13 @@ func (s *Server) PatchProject(c *gin.Context, projectId openapi_types.UUID, _ Pa
 	}
 
 	// Save via Update
-	var result *Project
-	var projectNewVersion int
-	if vstore, ok := GlobalProjectStore.(versionedProjectUpdater); ok && hasVersion {
-		result, projectNewVersion, err = vstore.UpdateWithVersion(ctx, projectId.String(), &patched, userUUID, expectedVersion)
-	} else {
-		result, err = GlobalProjectStore.Update(ctx, projectId.String(), &patched, userUUID)
+	if !access.authorizeDestination(c, patched.TeamId.String(), userUUID) {
+		return
 	}
+	if !hasVersion {
+		expectedVersion = VersionWildcard
+	}
+	result, projectNewVersion, err := GlobalProjectStore.UpdateAuthorized(ctx, projectId.String(), &patched, userUUID, expectedVersion, access)
 	if err != nil {
 		if mapped := MapOptimisticLockError(err, "Project not found"); mapped != nil {
 			HandleRequestError(c, mapped)
@@ -502,4 +480,37 @@ func projectExistsFunc(ctx context.Context, projectID openapi_types.UUID) error 
 		return NotFoundError("project not found")
 	}
 	return nil
+}
+
+// projectWriteAccess binds a write to the team authorized before reading the request.
+type projectWriteAccess struct {
+	source string
+	admin  bool
+}
+
+func authorizeProjectWrite(c *gin.Context, id, user string) (projectWriteAccess, bool) {
+	team, err := GetProjectTeamID(c.Request.Context(), id)
+	if err != nil {
+		HandleRequestError(c, StoreErrorToRequestError(err, "Project not found", "Failed to check authorization"))
+		return projectWriteAccess{}, false
+	}
+	admin, _ := IsUserAdministrator(c)
+	access := projectWriteAccess{source: team, admin: admin}
+	return access, admin || requireProjectTeam(c, team, user)
+}
+
+func (a projectWriteAccess) authorizeDestination(c *gin.Context, team, user string) bool {
+	return a.admin || a.source == team || requireProjectTeam(c, team, user)
+}
+
+func requireProjectTeam(c *gin.Context, team, user string) bool {
+	member, err := IsTeamMemberOrAdmin(c.Request.Context(), team, user, nil)
+	if err != nil {
+		HandleRequestError(c, ServerError("Failed to check authorization"))
+		return false
+	}
+	if !member {
+		HandleRequestError(c, ForbiddenError("Project updates require membership in both the current and destination teams"))
+	}
+	return member
 }

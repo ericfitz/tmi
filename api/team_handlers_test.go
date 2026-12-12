@@ -1139,3 +1139,8 @@ func TestPatchTeamWithStatus(t *testing.T) {
 		assert.Equal(t, TeamStatusOnHold, *patched.Status)
 	})
 }
+
+func (m *mockProjectStore) UpdateAuthorized(ctx context.Context, id string, project *Project, user string, _ int, _ projectWriteAccess) (*Project, int, error) {
+	got, err := m.Update(ctx, id, project, user)
+	return got, 0, err
+}

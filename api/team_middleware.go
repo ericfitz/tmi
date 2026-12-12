@@ -45,14 +45,18 @@ func IsTeamMemberOrAdmin(ctx context.Context, teamID string, userInternalUUID st
 	}
 
 	var count int64
-	result := teamAuthDB.WithContext(ctx).Model(&models.TeamMemberRecord{}).
-		Where(ColumnMap(teamAuthDB.Name(), map[string]any{"team_id": teamID, "user_internal_uuid": userInternalUUID})).
-		Count(&count)
-	if result.Error != nil {
-		logger.Error("IsTeamMemberOrAdmin: membership query failed: %v", result.Error)
-		return false, result.Error
+	err := authdb.WithRetryableGormRead(ctx, authdb.DefaultRetryConfig(), func() error {
+		result := teamAuthDB.WithContext(ctx).Model(&models.TeamMemberRecord{}).
+			Where(ColumnMap(teamAuthDB.Name(), map[string]any{"team_id": teamID, "user_internal_uuid": userInternalUUID})).
+			Count(&count)
+		if result.Error != nil {
+			return dberrors.Classify(result.Error)
+		}
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-
 	return count > 0, nil
 }
 
@@ -111,21 +115,11 @@ func IsProjectTeamMemberOrAdmin(ctx context.Context, projectID string, userInter
 		return false, nil
 	}
 
-	// Look up the project's team_id
-	var project models.ProjectRecord
-	result := teamAuthDB.WithContext(ctx).
-		Where(ColumnMap(teamAuthDB.Name(), map[string]any{"id": projectID})).
-		First(&project)
-	if result.Error != nil {
-		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			return false, gorm.ErrRecordNotFound
-		}
-		logger.Error("IsProjectTeamMemberOrAdmin: project lookup failed: %v", result.Error)
-		return false, result.Error
+	team, err := GetProjectTeamID(ctx, projectID)
+	if err != nil {
+		return false, err
 	}
-
-	// Check team membership
-	return IsTeamMemberOrAdmin(ctx, string(project.TeamID), userInternalUUID, c)
+	return IsTeamMemberOrAdmin(ctx, team, userInternalUUID, nil)
 }
 
 // TeamExists reports whether a team row exists.
