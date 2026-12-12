@@ -970,7 +970,7 @@ func (s *GormThreatRepository) BulkUpdate(ctx context.Context, threats []Threat)
 			// Replace metadata only when the item supplied it (tmi-ux#1076).
 			if !omittedMetadata[i] {
 				if err := s.saveMetadataTx(tx, threat.Id.String(), *threat.Metadata); err != nil {
-					logger.Error("Failed to save metadata for threat %s: %v", threat.Id, err)
+					return dberrors.Classify(err)
 				}
 			}
 		}
