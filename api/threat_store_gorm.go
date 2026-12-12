@@ -118,7 +118,7 @@ func (s *GormThreatRepository) Get(ctx context.Context, id string) (*Threat, err
 		threat, err := s.cache.GetCachedThreat(ctx, id)
 		if err != nil {
 			logger.Error("Cache error when getting threat %s: %v", id, err)
-		} else if threat != nil {
+		} else if threat != nil && threat.Version != nil && *threat.Version > 0 {
 			logger.Debug("Cache hit for threat: %s", id)
 			return threat, nil
 		}
@@ -224,6 +224,9 @@ func (s *GormThreatRepository) update(ctx context.Context, threat *Threat, expec
 	// threat ends up carrying its current metadata for the response and cache.
 	s.syncUpdatedThreatMetadata(s.db.WithContext(ctx), threat)
 
+	// A patched snapshot may carry the old version. Only cache a known
+	// committed version. Unversioned entries are refreshed on the next read.
+	threat.Version = responseVersion(newVersion)
 	// Update cache. A threat whose metadata could not be loaded is evicted
 	// instead, so a later Get does not serve it without its metadata.
 	if s.cache != nil {

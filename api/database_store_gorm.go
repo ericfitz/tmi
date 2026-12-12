@@ -209,7 +209,7 @@ func (s *GormThreatModelStore) Get(id string) (ThreatModel, error) {
 	// Check response cache before acquiring lock (avoids holding lock during Redis round-trip)
 	if GlobalCacheService != nil {
 		cached, cacheErr := GlobalCacheService.GetCachedThreatModelResponse(context.Background(), id)
-		if cacheErr == nil && cached != nil {
+		if cacheErr == nil && cached != nil && cached.Version != nil && *cached.Version > 0 {
 			logger.Debug("GormThreatModelStore.Get() cache hit for id=%s", id)
 			return *cached, nil
 		}

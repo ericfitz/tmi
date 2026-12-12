@@ -128,7 +128,7 @@ func (s *GormAssetRepository) Get(ctx context.Context, id string) (*Asset, error
 		asset, err := s.cache.GetCachedAsset(ctx, id)
 		if err != nil {
 			logger.Error("Cache error when getting asset %s: %v", id, err)
-		} else if asset != nil {
+		} else if asset != nil && asset.Version != nil && *asset.Version > 0 {
 			logger.Debug("Cache hit for asset: %s", id)
 			return asset, nil
 		}
@@ -283,6 +283,9 @@ func (s *GormAssetRepository) update(ctx context.Context, asset *Asset, threatMo
 		asset.ModifiedAt = &updatedAsset.ModifiedAt
 	}
 
+	// A patched snapshot may carry the old version. Only cache a known
+	// committed version. Unversioned entries are refreshed on the next read.
+	asset.Version = responseVersion(newVersion)
 	// Update cache
 	if s.cache != nil {
 		if cacheErr := s.cache.CacheAsset(ctx, asset); cacheErr != nil {

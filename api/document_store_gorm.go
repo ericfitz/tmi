@@ -150,7 +150,7 @@ func (s *GormDocumentRepository) Get(ctx context.Context, id string) (*Document,
 		document, err := s.cache.GetCachedDocument(ctx, id)
 		if err != nil {
 			logger.Error("Cache error when getting document %s: %v", id, err)
-		} else if document != nil {
+		} else if document != nil && document.Version != nil && *document.Version > 0 {
 			logger.Debug("Cache hit for document: %s", id)
 			return document, nil
 		}
@@ -310,6 +310,9 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 		}
 	}
 
+	// A patched snapshot may carry the old version. Only cache a known
+	// committed version. Unversioned entries are refreshed on the next read.
+	document.Version = responseVersion(newVersion)
 	// Update cache
 	if s.cache != nil {
 		if cacheErr := s.cache.CacheDocument(ctx, document); cacheErr != nil {
