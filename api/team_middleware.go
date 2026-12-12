@@ -47,7 +47,7 @@ func IsTeamMemberOrAdmin(ctx context.Context, teamID string, userInternalUUID st
 	var count int64
 	err := authdb.WithRetryableGormRead(ctx, authdb.DefaultRetryConfig(), func() error {
 		result := teamAuthDB.WithContext(ctx).Model(&models.TeamMemberRecord{}).
-			Where(ColumnMap(teamAuthDB.Name(), map[string]any{"team_id": teamID, "user_internal_uuid": userInternalUUID})).
+			Where("team_id = ? AND user_internal_uuid = ?", teamID, userInternalUUID).
 			Count(&count)
 		if result.Error != nil {
 			return dberrors.Classify(result.Error)

@@ -303,7 +303,7 @@ func (s *GormProjectStore) update(ctx context.Context, id string, project *Proje
 				teams = append(teams, newTeamID)
 			}
 			for _, team := range teams {
-				membership := tx.Model(&models.TeamMemberRecord{}).Select("1").Where(ColumnMap(tx.Name(), map[string]any{"team_id": team, "user_internal_uuid": userInternalUUID}))
+				membership := tx.Model(&models.TeamMemberRecord{}).Select("1").Where("team_id = ? AND user_internal_uuid = ?", team, userInternalUUID)
 				write = write.Where("EXISTS (?)", membership)
 			}
 		}
