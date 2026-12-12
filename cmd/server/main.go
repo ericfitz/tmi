@@ -768,7 +768,7 @@ func setupRouter(config *config.Config) (*gin.Engine, *api.Server, *api.Embeddin
 	r.Use(api.AcceptHeaderValidation())                                      // Validate Accept header (406 for unsupported types)
 	r.Use(api.HSTSMiddleware(config.Server.TLSEnabled))                      // Add HSTS when TLS is enabled
 	r.Use(api.ContextTimeout(30 * time.Second))
-	r.Use(api.RequestBodyReadMiddleware()) // 400 on an incomplete body, before any middleware inspects it or auth runs
+	r.Use(api.RequestBodyReadMiddleware()) // 413 on oversize, 400 on an incomplete body, before any middleware inspects it or auth runs
 
 	// Enable 405 Method Not Allowed responses (RFC 9110 §15.5.6).
 	// When a path is registered but the requested HTTP method is not, Gin will
@@ -1157,7 +1157,6 @@ func setupRouter(config *config.Config) (*gin.Engine, *api.Server, *api.Embeddin
 	r.Use(api.DuplicateHeaderValidationMiddleware())  // Reject duplicate critical security headers (RFC 7230)
 	r.Use(api.TransferEncodingValidationMiddleware()) // Reject Transfer-Encoding headers (unsupported)
 	r.Use(api.ContentTypeValidationMiddleware())      // Validate Content-Type (415 for unsupported)
-	r.Use(api.BodySizeLimitMiddleware())              // 413 for oversized bodies on routes that document it, before any body parsing
 	r.Use(api.AcceptLanguageMiddleware())             // Handle Accept-Language gracefully
 	r.Use(api.UnicodeNormalizationMiddleware())       // Normalize and reject problematic Unicode (security hardening)
 	r.Use(api.QueryParameterControlCharMiddleware())  // Reject control chars (NUL etc.) in query parameters (400, not a DB 500)
