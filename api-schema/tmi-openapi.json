@@ -55503,7 +55503,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Metadata"
                 },
-                "maxItems": 20
+                "maxItems": 100
               }
             }
           },
@@ -58619,7 +58619,7 @@
                 "items": {
                   "$ref": "#/components/schemas/Metadata"
                 },
-                "maxItems": 20
+                "maxItems": 100
               }
             }
           },
