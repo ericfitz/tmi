@@ -69,3 +69,30 @@ func TestGormAssetRepository_CreateAssignsAlias(t *testing.T) {
 	require.NotNil(t, stored.Alias)
 	assert.GreaterOrEqual(t, *stored.Alias, int32(1))
 }
+
+func TestAssetMetadataReplacePreserveAndClear(t *testing.T) {
+	db, _, tm := setupAssetTestDB(t)
+	repo := NewGormAssetRepository(db, nil, nil)
+	ctx := t.Context()
+	parent := string(tm.ID)
+	id := uuid.New()
+	md := []Metadata{{Key: "tag", Value: "original"}}
+	asset := &Asset{Id: &id, Name: "Initial", Type: AssetTypeSoftware, Metadata: &md}
+	require.NoError(t, repo.Create(ctx, asset, parent))
+	asset.Metadata = nil
+	asset.Name = "Changed"
+	require.NoError(t, repo.Update(ctx, asset, parent))
+	require.Equal(t, &md, asset.Metadata)
+	asset.Metadata = &[]Metadata{}
+	require.NoError(t, repo.Update(ctx, asset, parent))
+	got, err := repo.Get(ctx, id.String())
+	require.NoError(t, err)
+	require.NotNil(t, got.Metadata)
+	require.Empty(t, *got.Metadata)
+	second := uuid.New()
+	rows := []Asset{{Id: &second, Name: "Bulk", Type: AssetTypeSoftware, Metadata: &md}}
+	require.NoError(t, repo.BulkCreate(ctx, rows, parent))
+	got, err = repo.Get(ctx, second.String())
+	require.NoError(t, err)
+	require.Equal(t, &md, got.Metadata)
+}

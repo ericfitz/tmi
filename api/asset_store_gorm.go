@@ -73,19 +73,14 @@ func (s *GormAssetRepository) Create(ctx context.Context, asset *Asset, threatMo
 		// Mirror the allocated alias back into the API-level argument so
 		// callers (handlers serializing the response) see the assigned value.
 		asset.Alias = &alias
+		if asset.Metadata != nil {
+			return saveEntityMetadata(tx, "asset", asset.Id.String(), *asset.Metadata)
+		}
 		return nil
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		logger.Error("Failed to create asset in database: %v", err)
 		return err
-	}
-
-	// Save metadata if present
-	if asset.Metadata != nil && len(*asset.Metadata) > 0 {
-		if err := s.saveMetadata(ctx, asset.Id.String(), asset.Metadata); err != nil {
-			logger.Error("Failed to save asset metadata: %v", err)
-			// Don't fail the request if metadata saving fails
-		}
 	}
 
 	// Cache the new asset
@@ -230,6 +225,7 @@ func (s *GormAssetRepository) update(ctx context.Context, asset *Asset, threatMo
 		"timmy_enabled":     timmyEnabled,
 	}
 
+	var preserved []Metadata
 	var newVersion int
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
 		if expectedVersion != nil {
@@ -257,7 +253,12 @@ func (s *GormAssetRepository) update(ctx context.Context, asset *Asset, threatMo
 		if result.RowsAffected == 0 {
 			return ErrAssetNotFound
 		}
-		return nil
+		if asset.Metadata != nil {
+			return deleteAndSaveEntityMetadata(tx, "asset", asset.Id.String(), *asset.Metadata)
+		}
+		var readErr error
+		preserved, readErr = loadEntityMetadata(tx, "asset", asset.Id.String())
+		return readErr
 	})
 	if err != nil {
 		if !errors.Is(err, ErrAssetNotFound) {
@@ -266,14 +267,9 @@ func (s *GormAssetRepository) update(ctx context.Context, asset *Asset, threatMo
 		return 0, err
 	}
 
-	// Save metadata if present
-	if asset.Metadata != nil && len(*asset.Metadata) > 0 {
-		if err := s.saveMetadata(ctx, asset.Id.String(), asset.Metadata); err != nil {
-			logger.Error("Failed to save asset metadata: %v", err)
-			// Don't fail the request if metadata saving fails
-		}
+	if asset.Metadata == nil {
+		asset.Metadata = &preserved
 	}
-
 	// Fetch timestamps from the updated record
 	var updatedAsset models.Asset
 	if err := s.db.WithContext(ctx).Select("created_at", "modified_at").First(&updatedAsset, "id = ?", asset.Id.String()).Error; err != nil {
@@ -519,6 +515,11 @@ func (s *GormAssetRepository) BulkCreate(ctx context.Context, assets []Asset, th
 		// Mirror the allocated aliases and stored timestamps back into the
 		// API-level slice (#1150).
 		for i := range assets {
+			if assets[i].Metadata != nil {
+				if err := saveEntityMetadata(tx, "asset", string(gormAssets[i].ID), *assets[i].Metadata); err != nil {
+					return dberrors.Classify(err)
+				}
+			}
 			alias := gormAssets[i].Alias
 			assets[i].Alias = &alias
 			assets[i].CreatedAt = &gormAssets[i].CreatedAt
@@ -582,6 +583,8 @@ func (s *GormAssetRepository) patch(ctx context.Context, id string, operations [
 		return nil, 0, err
 	}
 	*asset = patched
+	// Metadata is managed separately and cannot be targeted by this PATCH.
+	asset.Metadata = nil
 
 	// Get threat model ID for update
 	threatModelID, err := s.getAssetThreatModelID(ctx, id)
@@ -723,21 +726,6 @@ func (s *GormAssetRepository) WarmCache(ctx context.Context, threatModelID strin
 // loadMetadata loads metadata for an asset using GORM
 func (s *GormAssetRepository) loadMetadata(ctx context.Context, assetID string) ([]Metadata, error) {
 	return loadEntityMetadata(s.db.WithContext(ctx), "asset", assetID)
-}
-
-// saveMetadata saves metadata for an asset using GORM (delete-first pattern)
-func (s *GormAssetRepository) saveMetadata(ctx context.Context, assetID string, metadata *[]Metadata) error {
-	// One transaction for the delete-then-insert: on the root *gorm.DB each
-	// half autocommitted, so an insert failure (e.g. a value past Oracle's
-	// VARCHAR2 BYTE limit that PostgreSQL's char-counted limit admits)
-	// committed the bare delete and silently wiped the entity's metadata
-	// (#670).
-	return authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
-		if metadata == nil {
-			return deleteAndSaveEntityMetadata(tx, "asset", assetID, nil)
-		}
-		return deleteAndSaveEntityMetadata(tx, "asset", assetID, *metadata)
-	})
 }
 
 // Helper functions for model conversion
