@@ -100,6 +100,7 @@ func (s *GormDocumentRepository) Create(ctx context.Context, document *Document,
 	}
 
 	// Update API object with timestamps from database
+	document.Version = responseVersion(model.Version)
 	document.CreatedAt = &model.CreatedAt
 	document.ModifiedAt = &model.ModifiedAt
 

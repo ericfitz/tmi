@@ -164,3 +164,19 @@ func TestCacheOtel_NoMetricsWhenGlobalNil(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, result)
 }
+
+func TestAssetCacheRejectsLegacyClientVersion(t *testing.T) {
+	db, mr := newMiniredisRedisDB(t)
+	defer func() { _ = db.Close() }()
+	cache := NewCacheService(db)
+	id := uuid.New()
+	require.NoError(t, mr.Set(cache.builder.CacheAssetKey(id.String()), `{"version":99,"name":"legacy"}`))
+	got, err := cache.GetCachedAsset(t.Context(), id.String())
+	require.NoError(t, err)
+	require.Nil(t, got)
+	asset := &Asset{Id: &id, Name: "Stored", Version: responseVersion(3)}
+	require.NoError(t, cache.CacheAsset(t.Context(), asset))
+	got, err = cache.GetCachedAsset(t.Context(), id.String())
+	require.NoError(t, err)
+	require.Equal(t, asset, got)
+}

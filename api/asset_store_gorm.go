@@ -70,6 +70,9 @@ func (s *GormAssetRepository) Create(ctx context.Context, asset *Asset, threatMo
 		if err := tx.Create(&gormAsset).Error; err != nil {
 			return dberrors.Classify(err)
 		}
+		asset.Version = responseVersion(gormAsset.Version)
+		asset.CreatedAt = &gormAsset.CreatedAt
+		asset.ModifiedAt = &gormAsset.ModifiedAt
 		// Mirror the allocated alias back into the API-level argument so
 		// callers (handlers serializing the response) see the assigned value.
 		asset.Alias = &alias
@@ -109,10 +112,6 @@ func (s *GormAssetRepository) Create(ctx context.Context, asset *Asset, threatMo
 			logger.Error("Failed to invalidate caches after asset creation: %v", invErr)
 		}
 	}
-
-	// Update the API object with timestamps from database
-	asset.CreatedAt = &gormAsset.CreatedAt
-	asset.ModifiedAt = &gormAsset.ModifiedAt
 
 	logger.Debug("Successfully created asset: %s", asset.Id)
 	return nil
@@ -524,6 +523,7 @@ func (s *GormAssetRepository) BulkCreate(ctx context.Context, assets []Asset, th
 		for i := range assets {
 			alias := gormAssets[i].Alias
 			assets[i].Alias = &alias
+			assets[i].Version = responseVersion(gormAssets[i].Version)
 			assets[i].CreatedAt = &gormAssets[i].CreatedAt
 			assets[i].ModifiedAt = &gormAssets[i].ModifiedAt
 		}

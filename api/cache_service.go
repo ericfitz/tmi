@@ -56,7 +56,10 @@ func (cs *CacheService) CacheThreat(ctx context.Context, threat *Threat) error {
 	logger := slogging.Get()
 	key := cs.builder.CacheThreatKey(threat.Id.String())
 
-	data, err := json.Marshal(threat)
+	data, err := json.Marshal(struct {
+		*Threat
+		StoredVersion bool `json:"_stored_version"`
+	}{threat, true})
 	if err != nil {
 		logger.Error("Failed to marshal threat for cache: %v", err)
 		return fmt.Errorf("failed to marshal threat: %w", err)
@@ -90,8 +93,16 @@ func (cs *CacheService) GetCachedThreat(ctx context.Context, threatID string) (*
 		return nil, fmt.Errorf("failed to get cached threat: %w", err)
 	}
 
-	var threat Threat
-	err = json.Unmarshal([]byte(data), &threat)
+	// Older writers could cache a version supplied by the client.
+	// Keep the original key so old and new writers invalidate each other.
+	var cached struct {
+		Threat
+		StoredVersion bool `json:"_stored_version"`
+	}
+	err = json.Unmarshal([]byte(data), &cached)
+	if err == nil && !cached.StoredVersion {
+		return nil, nil
+	}
 	if err != nil {
 		logger.Error("Failed to unmarshal cached threat %s: %v", threatID, err)
 		return nil, fmt.Errorf("failed to unmarshal cached threat: %w", err)
@@ -101,7 +112,7 @@ func (cs *CacheService) GetCachedThreat(ctx context.Context, threatID string) (*
 	if m := tmiotel.GlobalMetrics; m != nil {
 		m.CacheHits.Add(ctx, 1, metric.WithAttributes(attribute.String("entity_type", "threat")))
 	}
-	return &threat, nil
+	return &cached.Threat, nil
 }
 
 // CacheDocument caches a document
@@ -109,7 +120,10 @@ func (cs *CacheService) CacheDocument(ctx context.Context, document *Document) e
 	logger := slogging.Get()
 	key := cs.builder.CacheDocumentKey(document.Id.String())
 
-	data, err := json.Marshal(document)
+	data, err := json.Marshal(struct {
+		*Document
+		StoredVersion bool `json:"_stored_version"`
+	}{document, true})
 	if err != nil {
 		logger.Error("Failed to marshal document for cache: %v", err)
 		return fmt.Errorf("failed to marshal document: %w", err)
@@ -143,8 +157,16 @@ func (cs *CacheService) GetCachedDocument(ctx context.Context, documentID string
 		return nil, fmt.Errorf("failed to get cached document: %w", err)
 	}
 
-	var document Document
-	err = json.Unmarshal([]byte(data), &document)
+	// Older writers could cache a version supplied by the client.
+	// Keep the original key so old and new writers invalidate each other.
+	var cached struct {
+		Document
+		StoredVersion bool `json:"_stored_version"`
+	}
+	err = json.Unmarshal([]byte(data), &cached)
+	if err == nil && !cached.StoredVersion {
+		return nil, nil
+	}
 	if err != nil {
 		logger.Error("Failed to unmarshal cached document %s: %v", documentID, err)
 		return nil, fmt.Errorf("failed to unmarshal cached document: %w", err)
@@ -154,7 +176,7 @@ func (cs *CacheService) GetCachedDocument(ctx context.Context, documentID string
 	if m := tmiotel.GlobalMetrics; m != nil {
 		m.CacheHits.Add(ctx, 1, metric.WithAttributes(attribute.String("entity_type", "document")))
 	}
-	return &document, nil
+	return &cached.Document, nil
 }
 
 // CacheNote caches a note
@@ -268,7 +290,10 @@ func (cs *CacheService) CacheAsset(ctx context.Context, asset *Asset) error {
 	logger := slogging.Get()
 	key := cs.builder.CacheAssetKey(asset.Id.String())
 
-	data, err := json.Marshal(asset)
+	data, err := json.Marshal(struct {
+		*Asset
+		StoredVersion bool `json:"_stored_version"`
+	}{asset, true})
 	if err != nil {
 		logger.Error("Failed to marshal asset for cache: %v", err)
 		return fmt.Errorf("failed to marshal asset: %w", err)
@@ -302,8 +327,16 @@ func (cs *CacheService) GetCachedAsset(ctx context.Context, assetID string) (*As
 		return nil, fmt.Errorf("failed to get cached asset: %w", err)
 	}
 
-	var asset Asset
-	err = json.Unmarshal([]byte(data), &asset)
+	// Older writers could cache a version supplied by the client.
+	// Keep the original key so old and new writers invalidate each other.
+	var cached struct {
+		Asset
+		StoredVersion bool `json:"_stored_version"`
+	}
+	err = json.Unmarshal([]byte(data), &cached)
+	if err == nil && !cached.StoredVersion {
+		return nil, nil
+	}
 	if err != nil {
 		logger.Error("Failed to unmarshal cached asset %s: %v", assetID, err)
 		return nil, fmt.Errorf("failed to unmarshal cached asset: %w", err)
@@ -313,7 +346,7 @@ func (cs *CacheService) GetCachedAsset(ctx context.Context, assetID string) (*As
 	if m := tmiotel.GlobalMetrics; m != nil {
 		m.CacheHits.Add(ctx, 1, metric.WithAttributes(attribute.String("entity_type", "asset")))
 	}
-	return &asset, nil
+	return &cached.Asset, nil
 }
 
 // CacheMetadata caches metadata collection for an entity

@@ -79,6 +79,7 @@ func (s *GormThreatRepository) Create(ctx context.Context, threat *Threat) error
 	}
 
 	// Update API model with timestamps set by GORM
+	threat.Version = responseVersion(gormThreat.Version)
 	threat.CreatedAt = &gormThreat.CreatedAt
 	threat.ModifiedAt = &gormThreat.ModifiedAt
 
