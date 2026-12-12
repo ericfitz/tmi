@@ -40,6 +40,9 @@ func (s *GormAddonStore) Create(ctx context.Context, addon *Addon) error {
 	}
 
 	model := s.apiToModel(*addon)
+	if model.Version <= 0 {
+		model.Version = 1
+	}
 
 	// READ COMMITTED: insert-only on freshly keyed rows, so SERIALIZABLE only adds false ORA-08177 (#906, ADR 2026-09-17).
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
@@ -56,6 +59,7 @@ func (s *GormAddonStore) Create(ctx context.Context, addon *Addon) error {
 
 	// Update addon with values from the database
 	addon.CreatedAt = model.CreatedAt
+	addon.Version = model.Version
 
 	logger.Info("Add-on created: id=%s, name=%s, webhook_id=%s",
 		addon.ID, addon.Name, addon.WebhookID)
@@ -139,13 +143,82 @@ var addonUpdatableFields = []string{
 	"Name", "Description", "Icon", "Objects", "Parameters", "ThreatModelID",
 }
 
+var addonPatchFieldByPrefix = []struct {
+	prefix string
+	field  string
+}{
+	{"/name", "Name"},
+	{"/description", "Description"},
+	{"/icon", "Icon"},
+	{"/objects", "Objects"},
+	{"/parameters", "Parameters"},
+	{"/threat_model_id", "ThreatModelID"},
+}
+
+// touchedAddonStructFields returns the Go struct field names on models.Addon
+// that the given JSON Patch operations mutate. Scoping Select() to only the
+// touched fields keeps concurrent disjoint-field patches from overwriting
+// untouched columns (#1283), while keeping struct-based Updates so custom
+// column types serialize through Value() and Oracle LookUpField matches
+// uppercase DBNames.
+func touchedAddonStructFields(operations []PatchOperation) []string {
+	touched := make(map[string]bool, len(addonPatchFieldByPrefix))
+	markPath := func(path string) {
+		for _, entry := range addonPatchFieldByPrefix {
+			if pathMatchesPrefix(path, entry.prefix) {
+				touched[entry.field] = true
+				return
+			}
+		}
+	}
+	for _, op := range operations {
+		switch JsonPatchDocumentOp(op.Op) {
+		case Test:
+			continue
+		case Move:
+			markPath(op.Path)
+			markPath(op.From)
+		default:
+			markPath(op.Path)
+		}
+	}
+	if len(touched) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(touched))
+	for _, entry := range addonPatchFieldByPrefix {
+		if touched[entry.field] {
+			fields = append(fields, entry.field)
+		}
+	}
+	return fields
+}
+
 // Update writes the mutable fields of an existing add-on
 func (s *GormAddonStore) Update(ctx context.Context, addon *Addon) error {
+	newVersion, err := s.update(ctx, addon, VersionWildcard)
+	if err != nil {
+		if errors.Is(err, dberrors.ErrNotFound) {
+			return ErrAddonNotFound
+		}
+		return err
+	}
+	addon.Version = newVersion
+	return nil
+}
+
+func (s *GormAddonStore) update(ctx context.Context, addon *Addon, expectedVersion int) (int, error) {
 	logger := slogging.Get()
 
 	model := s.apiToModel(*addon)
+	var newVersion int
 
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
+		v, casErr := CheckAndBumpVersion(ctx, tx, models.Addon{}.TableName(), addon.ID.String(), expectedVersion)
+		if casErr != nil {
+			return casErr
+		}
+
 		result := tx.Model(&models.Addon{}).
 			Where("id = ?", addon.ID.String()).
 			Select(addonUpdatableFields).
@@ -156,16 +229,98 @@ func (s *GormAddonStore) Update(ctx context.Context, addon *Addon) error {
 		}
 		if result.RowsAffected == 0 {
 			logger.Debug("Add-on not found for update: id=%s", addon.ID)
-			return ErrAddonNotFound
+			return dberrors.ErrNotFound
 		}
+		newVersion = v
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	logger.Info("Add-on updated: id=%s, name=%s", addon.ID, addon.Name)
+	logger.Info("Add-on updated: id=%s, name=%s, version=%d", addon.ID, addon.Name, newVersion)
+	return newVersion, nil
+}
 
+// Patch applies JSON Patch operations to an add-on inside a single transaction,
+// writing only the columns touched by the patch operations (#1283).
+func (s *GormAddonStore) Patch(ctx context.Context, id uuid.UUID, operations []PatchOperation, expectedVersion int) (*Addon, int, error) {
+	logger := slogging.Get()
+	selectFields := touchedAddonStructFields(operations)
+
+	var out *Addon
+	var newVersion int
+
+	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
+		// Run CAS first so the row lock on addons serializes concurrent writers
+		// before reading the base snapshot (#594, #1283).
+		v, casErr := CheckAndBumpVersion(ctx, tx, models.Addon{}.TableName(), id.String(), expectedVersion)
+		if casErr != nil {
+			return casErr
+		}
+
+		var existingModel models.Addon
+		if err := tx.First(&existingModel, "id = ?", id.String()).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return dberrors.ErrNotFound
+			}
+			return dberrors.Classify(err)
+		}
+		existing := s.modelToAPI(existingModel)
+
+		patched, applyErr := applyAddonPatch(existing, operations)
+		if applyErr != nil {
+			return applyErr
+		}
+		patched.Version = v
+
+		if err := validatePatchedAddon(&patched, &existing, func(ref uuid.UUID) error { return checkAddonReference(tx, ref) }); err != nil {
+			return err
+		}
+
+		if len(selectFields) > 0 {
+			model := s.apiToModel(patched)
+			result := tx.Model(&models.Addon{}).
+				Where("id = ?", id.String()).
+				Select(selectFields).
+				Updates(model)
+			if result.Error != nil {
+				logger.Error("Failed to patch add-on: id=%s, error=%v", id, result.Error)
+				return dberrors.Classify(result.Error)
+			}
+			if result.RowsAffected == 0 {
+				return dberrors.ErrNotFound
+			}
+		}
+
+		var updatedModel models.Addon
+		if err := tx.First(&updatedModel, "id = ?", id.String()).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return dberrors.ErrNotFound
+			}
+			return dberrors.Classify(err)
+		}
+		updated := s.modelToAPI(updatedModel)
+		updated.Version = v
+		out = &updated
+		newVersion = v
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, 0, err
+	}
+
+	return out, newVersion, nil
+}
+
+func checkAddonReference(tx *gorm.DB, id uuid.UUID) error {
+	var count int64
+	if err := tx.Model(&models.ThreatModel{}).Where(ColumnMap(tx.Name(), map[string]any{"id": id.String(), "deleted_at": nil})).Count(&count).Error; err != nil {
+		return dberrors.Classify(err)
+	}
+	if count == 0 {
+		return InvalidInputError("threat_model_id does not refer to an existing threat model")
+	}
 	return nil
 }
 
@@ -275,6 +430,7 @@ func (s *GormAddonStore) modelToAPI(model models.Addon) Addon {
 	addon := Addon{
 		Name:      string(model.Name),
 		CreatedAt: model.CreatedAt,
+		Version:   model.Version,
 	}
 
 	if id, err := uuid.Parse(string(model.ID)); err == nil {
@@ -322,6 +478,7 @@ func (s *GormAddonStore) apiToModel(addon Addon) models.Addon {
 		CreatedAt: addon.CreatedAt,
 		Name:      models.DBVarchar(addon.Name),
 		WebhookID: models.DBVarchar(addon.WebhookID.String()),
+		Version:   addon.Version,
 	}
 
 	if addon.Description != "" {
