@@ -93,3 +93,14 @@ node_modules/
 coverage/
 coverage_html/
 .dedupe/
+
+# Machine-local state and tooling output. No Dockerfile references any of it,
+# and `COPY . .` would otherwise put it in a builder layer: .local/ alone was
+# 8.3 GB (CATS campaign data) and pushed the build context past 10 GB.
+# wallet/ is the unpacked Oracle ADB wallet (credentials); the server reads the
+# wallet from a mounted volume at run time, never from the image.
+.local/
+graphify-out/
+wallet/
+.claude/
+HANDOFF.md

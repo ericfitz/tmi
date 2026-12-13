@@ -81,8 +81,10 @@ func newGWIntegrationInfra(t *testing.T) *gwIntegrationInfra {
 
 	// Also migrate Document and ThreatModel tables (openIntegrationDB only
 	// migrates User + UserContentToken).
-	require.NoError(t, db.AutoMigrate(&models.ThreatModel{}, &models.Document{}),
-		"AutoMigrate Document + ThreatModel")
+	// AliasCounter backs AllocateNextAlias in createThreatModelRow; without it
+	// the SQLite fallback fails with "no such table: alias_counters".
+	require.NoError(t, db.AutoMigrate(&models.ThreatModel{}, &models.Document{}, &models.AliasCounter{}),
+		"AutoMigrate Document + ThreatModel + AliasCounter")
 
 	// ---- Redis / Token repo ------------------------------------------------
 	rdb := openIntegrationRedis(t)

@@ -8,6 +8,10 @@ import (
 )
 
 func TestTestProvider(t *testing.T) {
+	// The authorization code flow is refused unless the server runs in a dev
+	// or test build mode.
+	t.Setenv("TMI_BUILD_MODE", "test")
+
 	config := OAuthProviderConfig{
 		ID:               "tmi",
 		Name:             "TMI Provider",
@@ -18,9 +22,6 @@ func TestTestProvider(t *testing.T) {
 		AuthorizationURL: "http://localhost:8080/oauth2/authorize?idp=tmi",
 		TokenURL:         "http://localhost:8080/oauth2/token?idp=tmi",
 		Scopes:           []string{"profile", "email"},
-		EmailClaim:       "email",
-		NameClaim:        "name",
-		SubjectClaim:     "sub",
 	}
 
 	callbackURL := "http://localhost:8080/oauth2/callback"
@@ -35,9 +36,9 @@ func TestTestProvider(t *testing.T) {
 
 	// Test ExchangeCode
 	ctx := context.Background()
-	tokenResponse, err := provider.ExchangeCode(ctx, "test-code")
+	tokenResponse, err := provider.ExchangeCode(ctx, "test_auth_code_123")
 	if err != nil {
-		t.Errorf("ExchangeCode failed: %v", err)
+		t.Fatalf("ExchangeCode failed: %v", err)
 	}
 	if tokenResponse.AccessToken == "" {
 		t.Error("Expected access token, got empty string")

@@ -150,7 +150,7 @@ Companion to `2026-09-17-adr-transaction-isolation-opt-down.md`. Every `WithRetr
 | api/client_credentials_service.go:141 | ClientCredentialService.List | none | SELECT of the owner's credentials | KEEP | read-only (and likewise runs outside the tx handle); out of scope. |
 | api/client_credentials_service.go:177 | ClientCredentialService.Delete | client_credentials DELETE (+ best-effort Redis token revoke) | none | KEEP | DELETE of a pre-existing row. |
 | api/addon_store_gorm.go:46 | GormAddonStore.Create | addons INSERT | none | OPT_DOWN | Lone INSERT of a fresh-UUID addon row with no reads in the closure. |
-| api/addon_store_gorm.go:152 | GormAddonStore.Update | addons UPDATE | none | KEEP | UPDATE of a pre-existing row. |
+| api/addon_store_gorm.go:152 | GormAddonStore.Update | addons UPDATE | none | KEEP | UPDATE of a pre-existing row. Reclassified OPT_DOWN on 2026-12-13 under ADR rule 4 (version-check-first single-row update), as `GormAddonStore.update`; `GormAddonStore.Patch` (#1283, added after this inventory) is OPT_DOWN under the same rule. |
 | api/addon_store_gorm.go:181 | GormAddonStore.Delete | addons DELETE | none | KEEP | DELETE of a pre-existing row. |
 | api/addon_store_gorm.go:259 | GormAddonStore.DeleteByWebhookID | addons DELETE | none (RowsAffected only reported) | KEEP | DELETE of pre-existing rows. |
 | auth/repository/user_repository.go:220 | GormUserRepository.Create | users INSERT | none | OPT_DOWN | Already opted down (#900): lone fresh-UUID INSERT, passes `&sql.TxOptions{Isolation: sql.LevelReadCommitted}` — no change needed. |
