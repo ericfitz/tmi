@@ -112,6 +112,11 @@ jobs:
       - name: Run unit tests
         run: go test -v -race -short ./...
 
+      # Files tagged `dev || test` (the TMI test provider, delegated content
+      # source tests) are not built by the untagged run above.
+      - name: Run unit tests under the test build tag
+        run: go test -short -tags test ./...
+
   openapi-validation:
     name: OpenAPI Validation
     runs-on: ubuntu-latest

@@ -300,9 +300,15 @@ func TestMicrosoftDelegated_PickerGrant_NotLinked(t *testing.T) {
 	handler.Handle(c)
 
 	require.Equal(t, http.StatusNotFound, rec.Code, "response: %s", rec.Body.String())
-	var body map[string]string
+	// The reason is carried in details.code; the top-level code is the
+	// generic status-derived error code.
+	var body struct {
+		Details struct {
+			Code string `json:"code"`
+		} `json:"details"`
+	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	assert.Equal(t, "not_linked", body["code"])
+	assert.Equal(t, "not_linked", body.Details.Code)
 }
 
 // =============================================================================

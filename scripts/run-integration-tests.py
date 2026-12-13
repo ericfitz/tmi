@@ -709,11 +709,79 @@ def dump_dev_server_pod_logs(project_root: Path, since: str) -> None:
     log_info(f"Dev server pod log for this run: {server_log}")
 
 
+def check_oci_wallet(tns_admin: str, database_url: str) -> list[str]:
+    """Return what is wrong with the Oracle wallet the OCI target would use.
+
+    A missing wallet directory or an alias absent from tnsnames.ora otherwise
+    surfaces as ORA-12154 from the first test, and a wallet whose sqlnet.ora
+    still points at the Instant Client default directory as ORA-28759, each
+    after the server check and OAuth stub have already run (#1355). An empty
+    list means the wallet is usable as far as files can show.
+    """
+    if not tns_admin:
+        return ["TNS_ADMIN is not set by scripts/oci-env.sh"]
+    wallet = Path(tns_admin)
+    if not wallet.is_dir():
+        return [
+            (f"wallet directory {wallet} does not exist: unzip the ADB wallet there "
+             "(oci db autonomous-database generate-wallet)")
+        ]
+    problems = [
+        f"{wallet / name} is missing"
+        for name in ("tnsnames.ora", "sqlnet.ora", "cwallet.sso")
+        if not (wallet / name).is_file()
+    ]
+    alias = database_url.rsplit("@", 1)[-1].split("?", 1)[0].strip() if "@" in database_url else ""
+    if not alias:
+        problems.append("TMI_DATABASE_URL is not set to oracle://USER@alias by scripts/oci-env.sh")
+    tnsnames = wallet / "tnsnames.ora"
+    if alias and tnsnames.is_file():
+        aliases = [
+            line.split("=", 1)[0].strip().lower()
+            for line in tnsnames.read_text(errors="replace").splitlines()
+            if "=" in line and line[:1].isalnum()
+        ]
+        if alias.lower() not in aliases:
+            problems.append(
+                f"alias '{alias}' (from TMI_DATABASE_URL) is not in {tnsnames}; "
+                f"it defines: {', '.join(aliases) or 'none'}"
+            )
+    sqlnet = wallet / "sqlnet.ora"
+    if sqlnet.is_file() and "?/network/admin" in sqlnet.read_text(errors="replace"):
+        problems.append(
+            f'{sqlnet} still has DIRECTORY="?/network/admin"; set it to "{wallet}" '
+            "or host-side connections fail with ORA-28759"
+        )
+    return problems
+
+
+def read_oci_env(oci_env_file: Path) -> tuple[str, str]:
+    """Return (TNS_ADMIN, TMI_DATABASE_URL) as scripts/oci-env.sh exports them.
+
+    Neither value is a secret: the URL carries a user and an alias, and the
+    password travels separately in ORACLE_PASSWORD, which is not read here.
+    """
+    result = subprocess.run(
+        ["bash", "-c", 'source "$1" >/dev/null 2>&1; printf "%s\n%s\n" "$TNS_ADMIN" "$TMI_DATABASE_URL"',
+         "bash", str(oci_env_file)],
+        capture_output=True, text=True, check=False,
+    )
+    lines = result.stdout.splitlines() + ["", ""]
+    return lines[0].strip(), lines[1].strip()
+
+
 def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
     oci_env_file = project_root / "scripts" / "oci-env.sh"
     if not oci_env_file.exists():
         log_error(f"OCI environment file not found: {oci_env_file}")
         log_info("Set up with: cp scripts/oci-env.sh.example scripts/oci-env.sh")
+        return 2, None
+
+    wallet_problems = check_oci_wallet(*read_oci_env(oci_env_file))
+    if wallet_problems:
+        log_error("Oracle wallet is not usable; no test was run:")
+        for problem in wallet_problems:
+            log_error(f"  - {problem}")
         return 2, None
 
     server_url = "http://localhost:8080"

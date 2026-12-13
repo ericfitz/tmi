@@ -213,6 +213,9 @@ func (s *GormAddonStore) update(ctx context.Context, addon *Addon, expectedVersi
 	model := s.apiToModel(*addon)
 	var newVersion int
 
+	// READ COMMITTED: the version check runs first and locks the one row every
+	// later write touches, so a concurrent writer gets the conflict without
+	// SERIALIZABLE, which only adds false ORA-08177 (ADR 2026-09-17, rule 4).
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
 		v, casErr := CheckAndBumpVersion(ctx, tx, models.Addon{}.TableName(), addon.ID.String(), expectedVersion)
 		if casErr != nil {
@@ -251,6 +254,9 @@ func (s *GormAddonStore) Patch(ctx context.Context, id uuid.UUID, operations []P
 	var out *Addon
 	var newVersion int
 
+	// READ COMMITTED: the version check runs first and locks the one row every
+	// later write touches; the only other read validates threat_model_id, which
+	// a foreign key also enforces (ADR 2026-09-17, rule 4).
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
 		// Run CAS first so the row lock on addons serializes concurrent writers
 		// before reading the base snapshot (#594, #1283).

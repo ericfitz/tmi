@@ -18,7 +18,6 @@ func TestTestProviderURLs(t *testing.T) {
 			ClientSecret:     "tmi-oauth-secret-12345",
 			AuthorizationURL: "http://localhost:8080/oauth2/authorize?idp=tmi",
 			TokenURL:         "http://localhost:8080/oauth2/token?idp=tmi",
-			UserInfoURL:      "",
 			Scopes:           []string{"profile", "email"},
 		}
 
