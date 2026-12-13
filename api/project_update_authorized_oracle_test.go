@@ -9,7 +9,21 @@ import (
 	"github.com/ericfitz/tmi/api/models"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+// oracleFixtureCleanup registers the removal of one fixture on the shared ADB.
+// Register it right after the fixture is created: cleanups run last-in
+// first-out, so children go before their parents and a failed assertion in
+// between leaks nothing. A failed removal is logged, not fatal.
+func oracleFixtureCleanup(t *testing.T, what string, remove func() *gorm.DB) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := remove().Error; err != nil {
+			t.Logf("cleanup of %s failed: %v", what, err)
+		}
+	})
+}
 
 // TestProjectUpdateAuthorizedOracleIntegration is the live-Oracle counterpart
 // to TestProjectMoveRejectsStaleAccess. GormProjectStore.update is the only
@@ -39,6 +53,9 @@ func TestProjectUpdateAuthorizedOracleIntegration(t *testing.T) {
 	}
 	require.NoError(t, db.Create(user).Error)
 	caller := string(user.InternalUUID)
+	oracleFixtureCleanup(t, "user", func() *gorm.DB {
+		return db.Where("internal_uuid = ?", caller).Delete(&models.User{})
+	})
 
 	newTeam := func(name string) string {
 		team := &models.TeamRecord{
@@ -47,7 +64,14 @@ func TestProjectUpdateAuthorizedOracleIntegration(t *testing.T) {
 			CreatedByInternalUUID: user.InternalUUID,
 		}
 		require.NoError(t, db.Create(team).Error)
-		return string(team.ID)
+		id := string(team.ID)
+		oracleFixtureCleanup(t, "team", func() *gorm.DB {
+			return db.Where("id = ?", id).Delete(&models.TeamRecord{})
+		})
+		oracleFixtureCleanup(t, "team members", func() *gorm.DB {
+			return db.Where("team_id = ?", id).Delete(&models.TeamMemberRecord{})
+		})
+		return id
 	}
 	source := newTeam("Authz Source")
 	dest := newTeam("Authz Destination")
@@ -56,13 +80,10 @@ func TestProjectUpdateAuthorizedOracleIntegration(t *testing.T) {
 	require.NoError(t, err)
 	id := created.Id.String()
 
-	// Registered after the fixtures exist; children before parents so the
-	// foreign keys hold while cleaning up.
 	t.Cleanup(func() {
-		_ = store.Delete(context.Background(), id)
-		db.Where("team_id IN ?", []string{source, dest}).Delete(&models.TeamMemberRecord{})
-		db.Where("id IN ?", []string{source, dest}).Delete(&models.TeamRecord{})
-		db.Where("internal_uuid = ?", caller).Delete(&models.User{})
+		if err := store.Delete(context.Background(), id); err != nil {
+			t.Logf("cleanup of project failed: %v", err)
+		}
 	})
 
 	join := func(team string) {

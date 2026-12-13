@@ -92,9 +92,10 @@ A call site may also opt down to READ COMMITTED when all of the following hold, 
 justification in a comment at the site:
 
 4. **Version-check-first single-row update.**
-   - The first statement in the closure is the optimistic-lock version check-and-bump
-     (`CheckAndBumpVersion`) on one row. It is a single UPDATE, so it takes that row's lock and
-     decides the conflict before anything else is read.
+   - The first write in the closure is the optimistic-lock version check-and-bump
+     (`CheckAndBumpVersion`) on one row: a conditional UPDATE that takes that row's lock and
+     decides the conflict. On the wildcard path (no expected version) it may be preceded only by
+     a read of that row's version, which the conditional UPDATE re-verifies and retries.
    - Every later write in the closure is to that same row.
    - Reads of that row after the check see the locked row, so they cannot be stale.
    - Reads of other rows may only validate a reference that a foreign key also enforces.
@@ -104,9 +105,10 @@ when the first commits, PostgreSQL re-evaluates the `WHERE version = ?` predicat
 restarts the statement, so the loser matches no row and gets the version conflict (409). The
 SERIALIZABLE default adds nothing to that outcome and on ADB adds false ORA-08177 retries.
 
-Residual window, accepted: a referenced row that is soft-deleted between the reference read and
-the commit is not detected. SERIALIZABLE on Oracle is snapshot isolation and does not detect it
-either.
+Known limitation (noted by Claude when recording the decision; not part of what Eric was asked):
+a referenced row that is soft-deleted between the reference read and the commit is not detected,
+because the foreign key only guards hard deletes. SERIALIZABLE on Oracle is snapshot isolation and
+does not detect it either.
 
 Sites opted down under rule 4: `GormAddonStore.update` and `GormAddonStore.Patch`
 (`api/addon_store_gorm.go`). Rule 4 does not cover a version check followed by writes to other

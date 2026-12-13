@@ -10,6 +10,7 @@ import (
 	"github.com/ericfitz/tmi/api/models"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // TestAddonVersionUpgradeOracleIntegration is the live-Oracle counterpart to
@@ -89,6 +90,9 @@ func TestAddonPatchVersionOracleIntegration(t *testing.T) {
 		Name:           models.DBVarchar("Addon Patch Oracle Test"),
 	}
 	require.NoError(t, db.Create(owner).Error)
+	oracleFixtureCleanup(t, "user", func() *gorm.DB {
+		return db.Where("internal_uuid = ?", string(owner.InternalUUID)).Delete(&models.User{})
+	})
 	webhook := &models.WebhookSubscription{
 		ID:                models.DBVarchar(uuid.NewString()),
 		OwnerInternalUUID: owner.InternalUUID,
@@ -97,6 +101,9 @@ func TestAddonPatchVersionOracleIntegration(t *testing.T) {
 		Events:            models.StringArray{"addon.invoked"},
 	}
 	require.NoError(t, db.Create(webhook).Error)
+	oracleFixtureCleanup(t, "webhook", func() *gorm.DB {
+		return db.Where("id = ?", string(webhook.ID)).Delete(&models.WebhookSubscription{})
+	})
 
 	addon := &Addon{
 		Name:        "Patch Oracle " + suffix,
@@ -106,10 +113,15 @@ func TestAddonPatchVersionOracleIntegration(t *testing.T) {
 	}
 	require.NoError(t, store.Create(ctx, addon))
 	t.Cleanup(func() {
-		_ = store.Delete(context.Background(), addon.ID)
-		db.Where("id = ?", string(webhook.ID)).Delete(&models.WebhookSubscription{})
-		db.Where("internal_uuid = ?", string(owner.InternalUUID)).Delete(&models.User{})
+		if err := store.Delete(context.Background(), addon.ID); err != nil {
+			t.Logf("cleanup of add-on failed: %v", err)
+		}
 	})
+
+	// ADR rule 4 lets Patch validate threat_model_id with a plain read only
+	// because a foreign key also enforces it.
+	require.True(t, db.Migrator().HasConstraint(&models.Addon{}, "ThreatModel"),
+		"addons.threat_model_id must be backed by a foreign key")
 
 	created, err := store.Get(ctx, addon.ID)
 	require.NoError(t, err)
