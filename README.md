@@ -103,3 +103,9 @@ Use `GET /api/server-info` to discover the correct WebSocket base URL, scheme an
 ## License
 
 See [license.txt](license.txt)
+
+### HTTP request size limits
+
+The server returns HTTP 413 for request bodies larger than 32 MiB. The usability
+and threat model feedback endpoints have a lower limit of 2.5 MiB. These limits
+apply to the entire encoded request, including any embedded attachments.

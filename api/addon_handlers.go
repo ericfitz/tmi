@@ -104,6 +104,9 @@ func CreateAddon(c *gin.Context) {
 	}
 
 	// Return response
+	if addon.Version > 0 {
+		SetETagHeader(c, addon.Version)
+	}
 	response := addonToResponse(addon)
 
 	logger.Info("Add-on created: id=%s, name=%s", addon.ID, addon.Name)
@@ -140,6 +143,9 @@ func GetAddon(c *gin.Context) {
 	}
 
 	// Return response
+	if addon.Version > 0 {
+		SetETagHeader(c, addon.Version)
+	}
 	response := addonToResponse(addon)
 
 	c.JSON(http.StatusOK, response)
@@ -251,17 +257,6 @@ func PatchAddon(c *gin.Context) {
 		return
 	}
 
-	existing, err := GlobalAddonStore.Get(ctx, addonID)
-	if err != nil {
-		logger.Error("Failed to get add-on: id=%s, error=%v", addonID, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Add-on not found",
-		})
-		return
-	}
-
 	operations, parseErr := ParsePatchRequest(c)
 	if parseErr != nil {
 		HandleRequestError(c, parseErr)
@@ -273,34 +268,30 @@ func PatchAddon(c *gin.Context) {
 		return
 	}
 
-	patched, err := ApplyPatchOperations(*existing, operations)
+	// Optimistic locking (T14 / #385, #1283): CAS + scoped field write run
+	// inside the same database transaction (#594).
+	expectedVersion, hasVersion, lockErr := ResolveOptimisticLock(c, nil)
+	if lockErr != nil {
+		HandleRequestError(c, lockErr)
+		return
+	}
+
+	if !hasVersion {
+		expectedVersion = VersionWildcard
+	}
+	updated, newVersion, err := GlobalAddonStore.Patch(ctx, addonID, operations, expectedVersion)
 	if err != nil {
-		HandleRequestError(c, err)
-		return
-	}
-
-	// Identity and linkage are server-managed and unreachable through the
-	// allowlist; restore them anyway so an allowlist change cannot leak drift.
-	patched.ID = existing.ID
-	patched.WebhookID = existing.WebhookID
-	patched.CreatedAt = existing.CreatedAt
-
-	// Sanitize text fields (defense-in-depth)
-	patched.Name = SanitizePlainText(patched.Name)
-	patched.Description = SanitizePlainText(patched.Description)
-
-	if reqErr := validatePatchedAddon(&patched, existing); reqErr != nil {
-		HandleRequestError(c, reqErr)
-		return
-	}
-
-	if err := GlobalAddonStore.Update(ctx, &patched); err != nil {
+		var reqErr *RequestError
+		if errors.As(err, &reqErr) {
+			HandleRequestError(c, reqErr)
+			return
+		}
+		if mapped := MapOptimisticLockError(err, "Add-on not found"); mapped != nil {
+			HandleRequestError(c, mapped)
+			return
+		}
 		if errors.Is(err, ErrAddonNotFound) {
-			HandleRequestError(c, &RequestError{
-				Status:  http.StatusNotFound,
-				Code:    errcode.NotFound,
-				Message: "Add-on not found",
-			})
+			HandleRequestError(c, NotFoundError("Add-on not found"))
 			return
 		}
 		// The referenced threat model can be deleted between validation and
@@ -314,22 +305,39 @@ func PatchAddon(c *gin.Context) {
 			return
 		}
 		logger.Error("Failed to update add-on: id=%s, error=%v", addonID, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusInternalServerError,
-			Code:    errcode.ServerError,
-			Message: "Failed to update add-on",
-		})
+		HandleRequestError(c, StoreErrorToRequestError(err, "Add-on not found", "Failed to update add-on"))
 		return
 	}
 
-	logger.Info("Add-on patched: id=%s, name=%s", patched.ID, patched.Name)
-	c.JSON(http.StatusOK, addonToResponse(&patched))
+	if newVersion > 0 {
+		SetETagHeader(c, newVersion)
+	} else if updated.Version > 0 {
+		SetETagHeader(c, updated.Version)
+	}
+
+	logger.Info("Add-on patched: id=%s, name=%s", updated.ID, updated.Name)
+	c.JSON(http.StatusOK, addonToResponse(updated))
 }
 
-// validatePatchedAddon rejects a patched add-on that would not have been
-// accepted by CreateAddon, and rejects a threat model reference that does not
-// exist (which would otherwise surface as a foreign key failure).
-func validatePatchedAddon(patched *Addon, existing *Addon) error {
+// applyAddonPatch applies RFC 6902 operations to an existing Addon snapshot,
+// restores server-owned fields, and sanitizes plain-text fields.
+func applyAddonPatch(existing Addon, operations []PatchOperation) (Addon, error) {
+	patched, err := ApplyPatchOperations(existing, operations)
+	if err != nil {
+		return Addon{}, err
+	}
+
+	patched.ID = existing.ID
+	patched.WebhookID = existing.WebhookID
+	patched.CreatedAt = existing.CreatedAt
+	patched.Version = existing.Version
+
+	patched.Name = SanitizePlainText(patched.Name)
+	patched.Description = SanitizePlainText(patched.Description)
+	return patched, nil
+}
+
+func validateAddonFields(patched *Addon) error {
 	if err := ValidateAddonName(patched.Name); err != nil {
 		return err
 	}
@@ -342,20 +350,17 @@ func validatePatchedAddon(patched *Addon, existing *Addon) error {
 	if err := ValidateObjects(patched.Objects); err != nil {
 		return err
 	}
-	if err := ValidateAddonParameters(patched.Parameters); err != nil {
+	return ValidateAddonParameters(patched.Parameters)
+}
+
+// validatePatchedAddon uses the caller's transaction for reference checks.
+func validatePatchedAddon(patched, existing *Addon, checkReference func(uuid.UUID) error) error {
+	if err := validateAddonFields(patched); err != nil {
 		return err
 	}
-
-	// A nil threat model ID means the add-on is not scoped to one.
-	if patched.ThreatModelID != nil && ThreatModelStore != nil {
-		changed := existing.ThreatModelID == nil || *existing.ThreatModelID != *patched.ThreatModelID
-		if changed {
-			if _, err := ThreatModelStore.Get(patched.ThreatModelID.String()); err != nil {
-				return InvalidInputError("threat_model_id does not refer to an existing threat model")
-			}
-		}
+	if id := patched.ThreatModelID; id != nil && (existing.ThreatModelID == nil || *existing.ThreatModelID != *id) {
+		return checkReference(*id)
 	}
-
 	return nil
 }
 

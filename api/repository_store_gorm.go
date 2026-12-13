@@ -101,6 +101,12 @@ func (s *GormRepositoryRepository) Create(ctx context.Context, repository *Repos
 		if err := tx.Create(&model).Error; err != nil {
 			return dberrors.Classify(err)
 		}
+		if repository.Metadata != nil {
+			if err := saveEntityMetadata(tx, "repository", string(model.ID), *repository.Metadata); err != nil {
+				return dberrors.Classify(err)
+			}
+		}
+
 		// Mirror the allocated alias back into the API-level argument so
 		// callers (handlers serializing the response) see the assigned value.
 		repository.Alias = &alias
@@ -112,13 +118,6 @@ func (s *GormRepositoryRepository) Create(ctx context.Context, repository *Repos
 	}
 	repository.CreatedAt = &model.CreatedAt
 	repository.ModifiedAt = &model.ModifiedAt
-
-	// Save metadata if present
-	if repository.Metadata != nil && len(*repository.Metadata) > 0 {
-		if err := s.saveMetadata(ctx, repository.Id.String(), *repository.Metadata); err != nil {
-			logger.Error("Failed to save repository metadata: %v", err)
-		}
-	}
 
 	// Cache the new repository
 	if s.cache != nil {
@@ -293,6 +292,7 @@ func (s *GormRepositoryRepository) Update(ctx context.Context, repository *Repos
 	// autoUpdateTime tag on modified_at depends on. Table() would silently
 	// stop that column updating.
 	var stored models.Repository
+	var preserved []Metadata
 	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
 		result := tx.Session(&gorm.Session{SkipHooks: true}).Model(&models.Repository{}).
 			Where("id = ? AND threat_model_id = ?", repository.Id.String(), threatModelID).
@@ -317,7 +317,13 @@ func (s *GormRepositoryRepository) Update(ctx context.Context, repository *Repos
 			First(&stored, "id = ?", repository.Id.String()).Error; err != nil {
 			return dberrors.Classify(err)
 		}
-		return nil
+		if repository.Metadata != nil {
+			return deleteAndSaveEntityMetadata(tx, "repository", repository.Id.String(), *repository.Metadata)
+		}
+		var readErr error
+		preserved, readErr = loadEntityMetadata(tx, "repository", repository.Id.String())
+		return readErr
+
 	})
 	if err != nil {
 		if !errors.Is(err, ErrRepositoryNotFound) {
@@ -333,13 +339,9 @@ func (s *GormRepositoryRepository) Update(ctx context.Context, repository *Repos
 	repository.CreatedAt = &stored.CreatedAt
 	repository.ModifiedAt = &stored.ModifiedAt
 
-	// Update metadata if present
-	if repository.Metadata != nil {
-		if err := s.updateMetadata(ctx, repository.Id.String(), *repository.Metadata); err != nil {
-			logger.Error("Failed to update repository metadata: %v", err)
-		}
+	if repository.Metadata == nil {
+		repository.Metadata = &preserved
 	}
-
 	// Update cache
 	if s.cache != nil {
 		if cacheErr := s.cache.CacheRepository(ctx, repository); cacheErr != nil {
@@ -582,6 +584,12 @@ func (s *GormRepositoryRepository) BulkCreate(ctx context.Context, repositories 
 				logger.Error("Failed to bulk create repository %d: %v", i, err)
 				return dberrors.Classify(err)
 			}
+			if repository.Metadata != nil {
+				if err := saveEntityMetadata(tx, "repository", string(model.ID), *repository.Metadata); err != nil {
+					return dberrors.Classify(err)
+				}
+			}
+
 			// Mirror the allocated alias and stored timestamps back into the
 			// API-level slice.
 			repository.Alias = &alias
@@ -613,6 +621,8 @@ func (s *GormRepositoryRepository) Patch(ctx context.Context, id string, operati
 		return nil, err
 	}
 	*repository = patched
+	// PATCH excludes metadata. Never write a stale copy from the initial read.
+	repository.Metadata = nil
 
 	// Get threat model ID for update
 	threatModelID, err := s.getRepositoryThreatModelID(ctx, id)
@@ -738,20 +748,6 @@ func (s *GormRepositoryRepository) modelToAPI(model *models.Repository) *Reposit
 // loadMetadata loads metadata for a repository
 func (s *GormRepositoryRepository) loadMetadata(ctx context.Context, repositoryID string) ([]Metadata, error) {
 	return loadEntityMetadata(s.db.WithContext(ctx), "repository", repositoryID)
-}
-
-// saveMetadata saves metadata for a repository
-func (s *GormRepositoryRepository) saveMetadata(ctx context.Context, repositoryID string, metadata []Metadata) error {
-	return saveEntityMetadata(s.db.WithContext(ctx), "repository", repositoryID, metadata)
-}
-
-// updateMetadata updates metadata for a repository
-func (s *GormRepositoryRepository) updateMetadata(ctx context.Context, repositoryID string, metadata []Metadata) error {
-	// One transaction so a failed insert rolls back the delete instead of
-	// committing a bare metadata wipe (#670).
-	return authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
-		return deleteAndSaveEntityMetadata(tx, "repository", repositoryID, metadata)
-	})
 }
 
 // repositoryPatchablePaths are the repository fields a JSON Patch may change:

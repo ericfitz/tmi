@@ -78,12 +78,6 @@ type versionedTeamUpdater interface {
 	UpdateWithVersion(ctx context.Context, id string, team *Team, userInternalUUID string, expectedVersion int) (*Team, int, error)
 }
 
-// versionedProjectUpdater is implemented by stores that can update a project
-// guarded by a same-transaction optimistic-lock CAS.
-type versionedProjectUpdater interface {
-	UpdateWithVersion(ctx context.Context, id string, project *Project, userInternalUUID string, expectedVersion int) (*Project, int, error)
-}
-
 // versionedSurveyResponseUpdater is implemented by stores that can update a
 // survey response guarded by a same-transaction optimistic-lock CAS.
 type versionedSurveyResponseUpdater interface {

@@ -114,7 +114,7 @@ func TestBulkMetadataLimitsMatchSpec(t *testing.T) {
 		assert.True(t, known,
 			"entity %q (path %s) missing from maxBulkMetadataByEntity — would silently fall back to 20", entity, path)
 
-		for _, m := range []string{"POST", "PUT"} { // PATCH excluded: team/project route through BulkPatchRequest(20)
+		for _, m := range []string{"POST", "PUT", "PATCH"} {
 			if op := item.GetOperation(m); op != nil {
 				got := requestBodyMaxItems(t, op, "")
 				assert.Equal(t, uint64(MaxBulkMetadataFor(entity)), got,

@@ -11,6 +11,7 @@ import (
 
 // minimalMockAddonStore implements AddonStore with only the methods needed for cleanup worker tests
 type minimalMockAddonStore struct {
+	AddonStore
 	addons       map[string]*Addon
 	deleteErr    error
 	deletedCount int

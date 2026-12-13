@@ -929,3 +929,33 @@ func TestCreateAddonWithParameters(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, w.Code)
 	})
 }
+
+func (m *MockAddonStore) Patch(ctx context.Context, id uuid.UUID, ops []PatchOperation, expected int) (*Addon, int, error) {
+	original, err := m.Get(ctx, id)
+	if err != nil {
+		return nil, 0, ErrAddonNotFound
+	}
+	if expected != VersionWildcard && expected != original.Version {
+		return nil, 0, ErrVersionMismatch
+	}
+	patched, err := applyAddonPatch(*original, ops)
+	if err != nil {
+		return nil, 0, err
+	}
+	err = validatePatchedAddon(&patched, original, func(ref uuid.UUID) error {
+		if ThreatModelStore != nil {
+			if _, err := ThreatModelStore.Get(ref.String()); err != nil {
+				return InvalidInputError("threat_model_id does not refer to an existing threat model")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	patched.Version++
+	if err := m.Update(ctx, &patched); err != nil {
+		return nil, 0, err
+	}
+	return &patched, patched.Version, nil
+}

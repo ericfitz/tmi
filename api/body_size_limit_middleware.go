@@ -1,14 +1,10 @@
 package api
 
-import (
-	"bytes"
-	"errors"
-	"io"
-	"net/http"
+import "github.com/gin-gonic/gin"
 
-	"github.com/ericfitz/tmi/internal/slogging"
-	"github.com/gin-gonic/gin"
-)
+// Bound every buffered request before logging, normalization or authentication.
+// Feedback has a smaller, route-specific ceiling.
+const maxRequestBodyBytes int64 = 32 << 20
 
 // feedbackBodyLimit bounds feedback request bodies. The largest schema-valid
 // body is ~2.03 MB (a 2,000,000-char ASCII data-URL screenshot plus small
@@ -21,40 +17,6 @@ const feedbackBodyLimit int64 = 5 << 19 // 2.5 MiB
 var bodySizeLimits = map[string]int64{
 	"POST /threat_models/:threat_model_id/feedback": feedbackBodyLimit,
 	"POST /usability_feedback":                      feedbackBodyLimit,
-}
-
-// BodySizeLimitMiddleware enforces bodySizeLimits before any middleware reads
-// the body: a declared Content-Length over the limit is rejected with 413
-// without reading; otherwise the body is read with a hard cap into memory
-// (413 when exceeded, 400 on any other read failure) and replaced with the
-// buffered copy, so later middleware never sees a half-read body.
-func BodySizeLimitMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		limit, ok := bodySizeLimits[c.Request.Method+" "+c.FullPath()]
-		if !ok || c.Request.Body == nil {
-			c.Next()
-			return
-		}
-		if c.Request.ContentLength > limit {
-			rejectBodyTooLarge(c)
-			return
-		}
-		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-		_ = c.Request.Body.Close()
-		if err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				rejectBodyTooLarge(c)
-				return
-			}
-			slogging.Get().WithContext(c).Warn("Failed to read request body: %v", err)
-			HandleRequestError(c, InvalidInputError("Request body could not be read"))
-			c.Abort()
-			return
-		}
-		c.Request.Body = io.NopCloser(bytes.NewReader(body))
-		c.Next()
-	}
 }
 
 // rejectBodyTooLarge writes the documented 413 and stops the chain.

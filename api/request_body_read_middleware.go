@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 
@@ -9,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RequestBodyReadMiddleware reads the whole request body into memory before
+// RequestBodyReadMiddleware reads a size-limited request body into memory before
 // any other body-inspecting middleware or the authenticator runs, and replaces
 // it with the buffered copy.
 //
@@ -25,15 +26,31 @@ import (
 // untouched.
 func RequestBodyReadMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Body == nil || c.Request.Body == http.NoBody ||
-			c.Request.ContentLength == 0 ||
-			(c.Request.Method == http.MethodGet && c.GetHeader("Upgrade") != "") {
+		limit, ok := bodySizeLimits[c.Request.Method+" "+c.FullPath()]
+		if !ok {
+			limit = maxRequestBodyBytes
+		}
+		if c.Request.ContentLength > limit {
+			rejectBodyTooLarge(c)
+			return
+		}
+		if c.Request.Body == nil || c.Request.Body == http.NoBody {
+			c.Next()
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		if c.Request.ContentLength == 0 || (c.Request.Method == http.MethodGet && c.GetHeader("Upgrade") != "") {
 			c.Next()
 			return
 		}
 		body, err := io.ReadAll(c.Request.Body)
 		_ = c.Request.Body.Close()
 		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				rejectBodyTooLarge(c)
+				return
+			}
 			slogging.Get().WithContext(c).Warn("Request body could not be read to completion: %v", err)
 			// Protocol routes use the RFC 6749 error enum, which has no invalid_input.
 			reqErr := InvalidInputError("Request body is incomplete or could not be read")

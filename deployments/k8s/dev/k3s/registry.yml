@@ -30,6 +30,9 @@ metadata:
   namespace: tmi-platform
 spec:
   replicas: 1
+  # Release the single-writer Longhorn volume before starting a replacement.
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: registry }
   template:

@@ -18,6 +18,7 @@ type Addon struct {
 	Objects       []string         `json:"objects,omitempty"`
 	ThreatModelID *uuid.UUID       `json:"threat_model_id,omitempty"`
 	Parameters    []AddonParameter `json:"parameters,omitempty"`
+	Version       int              `json:"version,omitempty"`
 }
 
 // AddonStore defines the interface for add-on storage operations
@@ -31,6 +32,9 @@ type AddonStore interface {
 	// Update writes the mutable fields of an existing add-on, identified by
 	// addon.ID. Returns ErrAddonNotFound when no such add-on exists.
 	Update(ctx context.Context, addon *Addon) error
+
+	// Patch atomically checks the expected version, applies changes and returns the stored row.
+	Patch(ctx context.Context, id uuid.UUID, operations []PatchOperation, expectedVersion int) (*Addon, int, error)
 
 	// List retrieves add-ons with pagination, optionally filtered by threat model
 	List(ctx context.Context, limit, offset int, threatModelID *uuid.UUID) ([]Addon, int, error)

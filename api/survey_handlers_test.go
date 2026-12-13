@@ -1487,6 +1487,10 @@ func TestUpdateIntakeSurveyResponse(t *testing.T) {
 
 	t.Run("foreign key constraint error", func(t *testing.T) {
 		respStore := newMockSurveyResponseStore()
+		// Simulate deletion between a successful access check and the write.
+		previous := ThreatModelStore
+		ThreatModelStore = surveyLinkModelStore{owner: User{Provider: TestUsers.Owner.IdP, ProviderId: TestUsers.Owner.ProviderID}}
+		t.Cleanup(func() { ThreatModelStore = previous })
 		respStore.updateErr = errors.New("violates foreign key constraint on linked_threat_model_id")
 		saveSurveyStores(t, nil, respStore)
 
