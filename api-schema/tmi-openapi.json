@@ -24473,6 +24473,76 @@
           "description": "Array of documents to upsert in bulk"
         },
         "responses": {
+          "200": {
+            "description": "Documents upserted successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Document"
+                  },
+                  "maxItems": 1000
+                },
+                "examples": {
+                  "bulkCreatedDocuments": {
+                    "summary": "Successfully created documents with generated IDs",
+                    "value": [
+                      {
+                        "name": "Architecture Document",
+                        "description": "System architecture documentation",
+                        "created_at": "2025-04-06T12:00:00Z",
+                        "modified_at": "2025-04-06T12:00:00Z",
+                        "uri": "https://docs.company.com/architecture.pdf",
+                        "id": "770e8400-e29b-41d4-a716-446655440021"
+                      },
+                      {
+                        "id": "550e8400-e29b-41d4-a716-446655440002",
+                        "name": "Security Requirements",
+                        "description": "Security requirements and compliance standards",
+                        "metadata": [
+                          {
+                            "key": "classification",
+                            "value": "internal"
+                          },
+                          {
+                            "key": "department",
+                            "value": "security"
+                          }
+                        ],
+                        "created_at": "2025-04-06T12:00:00Z",
+                        "modified_at": "2025-04-06T12:00:00Z",
+                        "uri": "https://docs.company.com/security.pdf"
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "headers": {
+              "X-RateLimit-Limit": {
+                "description": "Maximum number of requests allowed in the current time window",
+                "schema": {
+                  "type": "integer",
+                  "example": 1000
+                }
+              },
+              "X-RateLimit-Remaining": {
+                "description": "Number of requests remaining in the current time window",
+                "schema": {
+                  "type": "integer",
+                  "example": 999
+                }
+              },
+              "X-RateLimit-Reset": {
+                "description": "Unix epoch seconds when the rate limit window resets",
+                "schema": {
+                  "type": "integer",
+                  "example": 1735689600
+                }
+              }
+            }
+          },
           "400": {
             "description": "Bad Request - Invalid parameters, malformed UUIDs, or validation failures",
             "content": {
@@ -55429,7 +55499,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BulkPatchRequest"
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Metadata"
+                },
+                "maxItems": 100
               }
             }
           },
@@ -58541,7 +58615,11 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BulkPatchRequest"
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Metadata"
+                },
+                "maxItems": 100
               }
             }
           },

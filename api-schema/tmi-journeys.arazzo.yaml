@@ -6039,7 +6039,7 @@ workflows:
         name: Data retention policy
         uri: https://example.com/retention-v2.pdf
     successCriteria:
-    - condition: $statusCode == 201
+    - condition: $statusCode == 200
   - stepId: delete-document
     description: Delete a document
     operationId: deleteThreatModelDocument
