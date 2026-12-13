@@ -12,6 +12,7 @@ import (
 	"github.com/ericfitz/tmi/internal/errcode"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // getUserUUID safely extracts the userInternalUUID from the Gin context.
@@ -676,7 +677,7 @@ func (s *Server) CreateIntakeSurveyResponse(c *gin.Context) {
 		HandleRequestError(c, parseErr)
 		return
 	}
-	if err := ValidateProjectLink(c, req.ProjectId, nil); err != nil {
+	if err := validateSurveyLinks(c, req.ProjectId, req.LinkedThreatModelId, nil); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
@@ -776,7 +777,7 @@ func (s *Server) UpdateIntakeSurveyResponse(c *gin.Context, surveyResponseId Sur
 		HandleRequestError(c, InvalidInputError(errMsg))
 		return
 	}
-	if err := ValidateProjectLink(c, req.ProjectId, existing.ProjectId); err != nil {
+	if err := validateSurveyLinks(c, req.ProjectId, req.LinkedThreatModelId, existing); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
@@ -923,7 +924,7 @@ func (s *Server) PatchIntakeSurveyResponse(c *gin.Context, surveyResponseId Surv
 		HandleRequestError(c, err)
 		return
 	}
-	if err := ValidateProjectLink(c, patched.ProjectId, existing.ProjectId); err != nil {
+	if err := validateSurveyLinks(c, patched.ProjectId, patched.LinkedThreatModelId, existing); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
@@ -1227,7 +1228,7 @@ func (s *Server) PatchTriageSurveyResponse(c *gin.Context, surveyResponseId Surv
 		HandleRequestError(c, err)
 		return
 	}
-	if err := ValidateProjectLink(c, patched.ProjectId, existing.ProjectId); err != nil {
+	if err := validateSurveyLinks(c, patched.ProjectId, patched.LinkedThreatModelId, existing); err != nil {
 		HandleRequestError(c, err)
 		return
 	}
@@ -1768,4 +1769,39 @@ func patchChangesStatus(operations []PatchOperation) bool {
 		}
 	}
 	return false
+}
+
+// validateSurveyLinks checks only newly established references. A caller may
+// clear stale links or edit unrelated fields after losing access to a target.
+func validateSurveyLinks(c *gin.Context, project, linked *uuid.UUID, existing *SurveyResponse) error {
+	var oldProject, oldLink *uuid.UUID
+	if existing != nil {
+		oldProject = existing.ProjectId
+		oldLink = existing.LinkedThreatModelId
+	}
+	if err := ValidateProjectLink(c, project, oldProject); err != nil {
+		return err
+	}
+	if linked == nil || oldLink != nil && *linked == *oldLink {
+		return nil
+	}
+	user, err := GetAuthenticatedUser(c)
+	if err != nil {
+		return err
+	}
+	if ThreatModelStore == nil {
+		return ServerError("Failed to check threat model access")
+	}
+	grants, owner, err := ThreatModelStore.GetAuthorization(linked.String())
+	denied := ForbiddenError("You must have read access to link a threat model")
+	if errors.Is(err, ErrThreatModelNotFound) || errors.Is(err, dberrors.ErrNotFound) {
+		return denied
+	}
+	if err != nil {
+		return StoreErrorToRequestError(err, "Threat model not found", "Failed to check threat model access")
+	}
+	if !AccessCheckWithGroups(user, GetUserGroups(c), RoleReader, AuthorizationData{Type: AuthTypeTMI10, Owner: owner, Authorization: grants}) {
+		return denied
+	}
+	return nil
 }
