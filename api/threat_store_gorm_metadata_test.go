@@ -262,3 +262,38 @@ func TestGormThreatRepository_BulkUpdateForeignParentGetsNoMetadata(t *testing.T
 	require.NotNil(t, stored.Metadata)
 	assert.Equal(t, []Metadata{{Key: "secret", Value: "value"}}, *stored.Metadata)
 }
+
+func TestBulkUpdateRollsBackOnMetadataFailure(t *testing.T) {
+	db, tm := setupThreatAliasTestDB(t)
+	repo := NewGormThreatRepository(db, nil, nil)
+	parent := uuid.MustParse(string(tm.ID))
+	first := newMetadataThreat(&parent, "First", "tag", "original")
+	last := newMetadataThreat(&parent, "Last", "tag", "original")
+	ctx := t.Context()
+	require.NoError(t, repo.Create(ctx, &first))
+	require.NoError(t, repo.Create(ctx, &last))
+	// Fail the second metadata insert after the old values have been deleted.
+	inserts := 0
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:reject_metadata", func(tx *gorm.DB) {
+		if tx.Statement.Table == (models.Metadata{}).TableName() {
+			inserts++
+			if inserts == 2 {
+				_ = tx.AddError(dberrors.ErrConstraint)
+			}
+		}
+	}))
+	updates := []Threat{first, last}
+	for i := range updates {
+		updates[i].Name = "Changed"
+		updates[i].Metadata = &[]Metadata{{Key: "tag", Value: "updated"}}
+	}
+	err := repo.BulkUpdate(ctx, updates)
+	require.Equal(t, 2, inserts)
+	require.ErrorIs(t, err, dberrors.ErrConstraint)
+	for _, want := range []Threat{first, last} {
+		got, err := repo.Get(ctx, want.Id.String())
+		require.NoError(t, err)
+		require.Equal(t, want.Name, got.Name)
+		require.Equal(t, *want.Metadata, *got.Metadata)
+	}
+}
