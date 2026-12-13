@@ -746,6 +746,7 @@ func (s *Server) GetIntakeSurveyResponse(c *gin.Context, surveyResponseId Survey
 	if !ok {
 		return
 	}
+	setReadETag(c, response.Version)
 	c.JSON(http.StatusOK, response)
 }
 

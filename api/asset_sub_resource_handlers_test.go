@@ -233,6 +233,7 @@ func TestGetAsset(t *testing.T) {
 		asset := &Asset{Name: "Database Server"}
 		uuid1, _ := uuid.Parse(assetID)
 		asset.Id = &uuid1
+		asset.Version = responseVersion(7)
 
 		mockStore.On("Get", mock.Anything, assetID).Return(asset, nil)
 
@@ -241,6 +242,7 @@ func TestGetAsset(t *testing.T) {
 		r.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, `"7"`, w.Header().Get("ETag"))
 
 		var response map[string]any
 		err := json.Unmarshal(w.Body.Bytes(), &response)

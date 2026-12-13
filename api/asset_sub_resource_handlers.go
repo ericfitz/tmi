@@ -134,6 +134,7 @@ func (h *AssetSubResourceHandler) GetAsset(c *gin.Context) {
 	}
 
 	logger.Debug("Successfully retrieved asset %s", assetID)
+	setReadETag(c, asset.Version)
 	c.JSON(http.StatusOK, asset)
 }
 

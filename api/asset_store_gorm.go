@@ -70,6 +70,9 @@ func (s *GormAssetRepository) Create(ctx context.Context, asset *Asset, threatMo
 		if err := tx.Create(&gormAsset).Error; err != nil {
 			return dberrors.Classify(err)
 		}
+		asset.Version = responseVersion(gormAsset.Version)
+		asset.CreatedAt = &gormAsset.CreatedAt
+		asset.ModifiedAt = &gormAsset.ModifiedAt
 		// Mirror the allocated alias back into the API-level argument so
 		// callers (handlers serializing the response) see the assigned value.
 		asset.Alias = &alias
@@ -110,10 +113,6 @@ func (s *GormAssetRepository) Create(ctx context.Context, asset *Asset, threatMo
 		}
 	}
 
-	// Update the API object with timestamps from database
-	asset.CreatedAt = &gormAsset.CreatedAt
-	asset.ModifiedAt = &gormAsset.ModifiedAt
-
 	logger.Debug("Successfully created asset: %s", asset.Id)
 	return nil
 }
@@ -128,7 +127,7 @@ func (s *GormAssetRepository) Get(ctx context.Context, id string) (*Asset, error
 		asset, err := s.cache.GetCachedAsset(ctx, id)
 		if err != nil {
 			logger.Error("Cache error when getting asset %s: %v", id, err)
-		} else if asset != nil {
+		} else if asset != nil && asset.Version != nil && *asset.Version > 0 {
 			logger.Debug("Cache hit for asset: %s", id)
 			return asset, nil
 		}
@@ -283,6 +282,9 @@ func (s *GormAssetRepository) update(ctx context.Context, asset *Asset, threatMo
 		asset.ModifiedAt = &updatedAsset.ModifiedAt
 	}
 
+	// A patched snapshot may carry the old version. Only cache a known
+	// committed version. Unversioned entries are refreshed on the next read.
+	asset.Version = responseVersion(newVersion)
 	// Update cache
 	if s.cache != nil {
 		if cacheErr := s.cache.CacheAsset(ctx, asset); cacheErr != nil {
@@ -521,6 +523,7 @@ func (s *GormAssetRepository) BulkCreate(ctx context.Context, assets []Asset, th
 		for i := range assets {
 			alias := gormAssets[i].Alias
 			assets[i].Alias = &alias
+			assets[i].Version = responseVersion(gormAssets[i].Version)
 			assets[i].CreatedAt = &gormAssets[i].CreatedAt
 			assets[i].ModifiedAt = &gormAssets[i].ModifiedAt
 		}
@@ -779,9 +782,10 @@ func (s *GormAssetRepository) toGormModel(asset *Asset, threatModelID string) *m
 func (s *GormAssetRepository) toAPIModel(gm *models.Asset) *Asset {
 	alias := gm.Alias
 	asset := &Asset{
-		Name:  string(gm.Name),
-		Type:  AssetType(gm.Type),
-		Alias: &alias,
+		Version: responseVersion(gm.Version),
+		Name:    string(gm.Name),
+		Type:    AssetType(gm.Type),
+		Alias:   &alias,
 	}
 
 	if gm.ID != "" {

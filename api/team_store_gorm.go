@@ -960,6 +960,7 @@ func (s *GormTeamStore) recordToAPI(
 	teamID := stringToUUID(string(record.ID))
 
 	team := &Team{
+		Version:   responseVersion(record.Version),
 		Id:        &teamID,
 		Name:      string(record.Name),
 		CreatedAt: &record.CreatedAt,

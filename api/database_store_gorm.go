@@ -209,7 +209,7 @@ func (s *GormThreatModelStore) Get(id string) (ThreatModel, error) {
 	// Check response cache before acquiring lock (avoids holding lock during Redis round-trip)
 	if GlobalCacheService != nil {
 		cached, cacheErr := GlobalCacheService.GetCachedThreatModelResponse(context.Background(), id)
-		if cacheErr == nil && cached != nil {
+		if cacheErr == nil && cached != nil && cached.Version != nil && *cached.Version > 0 {
 			logger.Debug("GormThreatModelStore.Get() cache hit for id=%s", id)
 			return *cached, nil
 		}
@@ -372,6 +372,7 @@ func (s *GormThreatModelStore) convertToAPIModel(tm *models.ThreatModel) (Threat
 
 	tmStatus := string(tm.Status)
 	return ThreatModel{
+		Version:              responseVersion(tm.Version),
 		Id:                   &tmUUID,
 		Name:                 string(tm.Name),
 		Description:          tm.Description.Ptr(),
@@ -1705,6 +1706,7 @@ func (s *GormDiagramStore) convertToAPIDiagram(diagram *models.Diagram) (DfdDiag
 	alias := diagram.Alias
 
 	return DfdDiagram{
+		Version:         responseVersion(diagram.Version),
 		Id:              &diagramUUID,
 		Name:            string(diagram.Name),
 		Description:     diagram.Description.Ptr(),

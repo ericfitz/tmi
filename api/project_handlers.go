@@ -178,6 +178,11 @@ func (s *Server) GetProject(c *gin.Context, projectId openapi_types.UUID) {
 		return
 	}
 
+	if project == nil {
+		HandleRequestError(c, NotFoundError("Project not found"))
+		return
+	}
+
 	// Load notes for the project (non-sharable notes only visible to privileged users)
 	if GlobalProjectNoteStore != nil {
 		privileged := isPrivilegedUser(c)
@@ -190,6 +195,7 @@ func (s *Server) GetProject(c *gin.Context, projectId openapi_types.UUID) {
 		}
 	}
 
+	setReadETag(c, project.Version)
 	c.JSON(http.StatusOK, project)
 }
 

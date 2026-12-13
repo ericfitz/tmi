@@ -100,6 +100,7 @@ func (s *GormDocumentRepository) Create(ctx context.Context, document *Document,
 	}
 
 	// Update API object with timestamps from database
+	document.Version = responseVersion(model.Version)
 	document.CreatedAt = &model.CreatedAt
 	document.ModifiedAt = &model.ModifiedAt
 
@@ -150,7 +151,7 @@ func (s *GormDocumentRepository) Get(ctx context.Context, id string) (*Document,
 		document, err := s.cache.GetCachedDocument(ctx, id)
 		if err != nil {
 			logger.Error("Cache error when getting document %s: %v", id, err)
-		} else if document != nil {
+		} else if document != nil && document.Version != nil && *document.Version > 0 {
 			logger.Debug("Cache hit for document: %s", id)
 			return document, nil
 		}
@@ -298,6 +299,9 @@ func (s *GormDocumentRepository) update(ctx context.Context, document *Document,
 		return 0, err
 	}
 
+	// A patched snapshot may carry the old version. Only cache a known
+	// committed version. Unversioned entries are refreshed on the next read.
+	document.Version = responseVersion(newVersion)
 	// Mirror the stored timestamps onto the struct before it is cached — see
 	// the matching note in repository_store_gorm.go.
 	document.CreatedAt = &stored.CreatedAt
@@ -956,6 +960,7 @@ func (s *GormDocumentRepository) modelToAPI(model *models.Document) *Document {
 	timmyEnabled := model.TimmyEnabled.Bool()
 	alias := model.Alias
 	doc := &Document{
+		Version:         responseVersion(model.Version),
 		Id:              &id,
 		Name:            string(model.Name),
 		Uri:             string(model.URI),

@@ -303,6 +303,7 @@ func (h *ThreatSubResourceHandler) GetThreat(c *gin.Context) {
 	}
 
 	logger.Debug("Successfully retrieved threat %s", threatID)
+	setReadETag(c, threat.Version)
 	c.JSON(http.StatusOK, threat)
 }
 

@@ -33,6 +33,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -393,4 +394,20 @@ func MapOptimisticLockError(err error, notFoundMsg string) error {
 		return NotFoundError(notFoundMsg)
 	}
 	return nil
+}
+
+// Use the version from the same row as the response. A second query could
+// label stale content with a concurrent writer's newer ETag.
+func responseVersion(version int) *int32 {
+	if version <= 0 || version > math.MaxInt32 {
+		return nil
+	}
+	v := int32(version)
+	return &v
+}
+
+func setReadETag(c *gin.Context, version *int32) {
+	if version != nil && *version > 0 {
+		SetETagHeader(c, int(*version))
+	}
 }
