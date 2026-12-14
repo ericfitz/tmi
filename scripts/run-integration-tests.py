@@ -29,9 +29,13 @@ Targets:
 from __future__ import annotations
 
 import argparse
+import atexit
+import base64
+import binascii
 import http.client
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -709,6 +713,90 @@ def dump_dev_server_pod_logs(project_root: Path, since: str) -> None:
     log_info(f"Dev server pod log for this run: {server_log}")
 
 
+# The OCI target drives the `make dev-up DB=oracle` stack, which exists only on
+# docker-desktop. Pinned so a run never reads another cluster's Secrets because
+# the ambient kube context happened to point elsewhere.
+OCI_KUBE_CONTEXT = "docker-desktop"
+OCI_KUBE_NAMESPACE = "tmi-platform"
+OCI_REDIS_PORT = "6379"
+# The cluster Redis certificate names the Service, not localhost, and the host
+# reaches it through `kubectl port-forward` (deployments/k8s/dev/redis.yml).
+OCI_REDIS_TLS_SERVER_NAME = "redis"
+
+
+def _cluster_secret_value(secret: str, key: str) -> tuple[bytes | None, str | None]:
+    """Return (decoded value, None) or (None, what is wrong) for one Secret key."""
+    where = f"Secret/{secret} key {key} (context {OCI_KUBE_CONTEXT}, namespace {OCI_KUBE_NAMESPACE})"
+    jsonpath = "jsonpath={.data." + key.replace(".", "\\.") + "}"
+    result = subprocess.run(
+        ["kubectl", "--context", OCI_KUBE_CONTEXT, "-n", OCI_KUBE_NAMESPACE,
+         "get", "secret", secret, "-o", jsonpath],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        return None, f"cannot read {where}: {result.stderr.strip()}"
+    encoded = result.stdout.strip()
+    if not encoded:
+        return None, f"{where} is missing or empty"
+    try:
+        return base64.b64decode(encoded, validate=True), None
+    except (binascii.Error, ValueError):
+        return None, f"{where} is not valid base64"
+
+
+def _port_is_open(host: str, port: str) -> bool:
+    try:
+        with socket.create_connection((host, int(port)), timeout=3):
+            return True
+    except OSError:
+        return False
+
+
+def cluster_redis_env(project_root: Path, secret_dir: Path) -> tuple[dict[str, str], list[str]]:
+    """Return (TEST_REDIS_* variables, problems) for the dev cluster's Redis.
+
+    The workflow tests write to the Redis the live server reads (step-up) and
+    rotate its password (secret rotation), so they need the cluster Redis, not
+    an isolated container. That Redis is TLS-only with a password (#1358): the
+    host reaches it through the dev-up port-forward on localhost:6379, verifies
+    it against the CA in Secret/redis-tls under the Service name, and
+    authenticates with TMI_REDIS_PASSWORD from Secret/tmi-secrets.
+
+    The CA certificate is public and is written to .local/. The password goes
+    kubectl stdout -> memory -> a 0600 file in secret_dir (a private directory
+    the caller removes), and the tests read it through
+    TEST_REDIS_PASSWORD_FILE. It never reaches a command line, the
+    environment, or a log.
+    """
+    if not shutil.which("kubectl"):
+        return {}, ["kubectl not found on PATH"]
+    problems: list[str] = []
+    ca, ca_problem = _cluster_secret_value("redis-tls", "ca.crt")
+    password, password_problem = _cluster_secret_value("tmi-secrets", "TMI_REDIS_PASSWORD")
+    problems += [p for p in (ca_problem, password_problem) if p]
+    if not _port_is_open("localhost", OCI_REDIS_PORT):
+        problems.append(
+            f"nothing is listening on localhost:{OCI_REDIS_PORT}; the Redis port-forward is "
+            f"started by `make dev-up DB=oracle CLUSTER={OCI_KUBE_CONTEXT}`"
+        )
+    if problems or ca is None or password is None:
+        return {}, problems
+    ca_file = project_root / ".local" / "oci-redis-ca.crt"
+    ca_file.parent.mkdir(exist_ok=True)
+    ca_file.write_bytes(ca)
+    password_file = secret_dir / "redis-password"
+    fd = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(password)
+    return {
+        "TEST_REDIS_HOST": "localhost",
+        "TEST_REDIS_PORT": OCI_REDIS_PORT,
+        "TEST_REDIS_TLS_CA_FILE": str(ca_file),
+        "TEST_REDIS_TLS_SERVER_NAME": OCI_REDIS_TLS_SERVER_NAME,
+        "TEST_REDIS_PASSWORD_FILE": str(password_file),
+    }, []
+
+
 def check_oci_wallet(tns_admin: str, database_url: str) -> list[str]:
     """Return what is wrong with the Oracle wallet the OCI target would use.
 
@@ -791,6 +879,19 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
         return 2, None
 
     log_info("Server is ready")
+    # mkdtemp creates the directory 0700; it holds the Redis password file and
+    # is removed when the run ends.
+    secret_dir = Path(tempfile.mkdtemp(prefix="tmi-oci-redis-"))
+    atexit.register(shutil.rmtree, secret_dir, ignore_errors=True)
+    redis_env, redis_problems = cluster_redis_env(project_root, secret_dir)
+    if redis_problems:
+        log_error("The dev cluster's Redis is not usable from the host; no test was run:")
+        for problem in redis_problems:
+            log_error(f"  - {problem}")
+        return 2, None
+    # A TEST_REDIS_PASSWORD inherited from the caller would describe some other
+    # Redis; the file is the only source for this run.
+    test_env = {k: v for k, v in os.environ.items() if k != "TEST_REDIS_PASSWORD"} | redis_env
     ensure_oauth_stub(project_root)
     run_started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -809,8 +910,6 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
         f"source '{oci_env_file}' && "
         "LOGGING_IS_TEST=true "
         f"TEST_SERVER_URL='{server_url}' "
-        "TEST_REDIS_HOST=localhost "
-        "TEST_REDIS_PORT=6379 "
         "go test -v -count=1 -timeout=10m ./api/..."
         + (go_run("TMI_TEST_HTTP_RUN") or " -run Integration")
     )
@@ -821,6 +920,7 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
             stderr=subprocess.STDOUT,
             check=False,
             cwd=str(project_root),
+            env=test_env,
         )
     http_exit = result.returncode
 
@@ -866,7 +966,10 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
     # -tags oracle: framework.NewDevDatabase follows TMI_DATABASE_URL to the
     # ADB, so the admin drain/seed helpers act on the database the server is
     # actually using (#898).
-    wf_go_cmd = "go test -v -count=1 -timeout=15m -p 1 -tags oracle ./workflows/..."
+    # 30m, not the pg target's 15m: every request crosses the network to the
+    # ADB, and the workflows package alone ran past 15 minutes there (#1358;
+    # it takes about 9 minutes on the local PostgreSQL).
+    wf_go_cmd = "go test -v -count=1 -timeout=30m -p 1 -tags oracle ./workflows/..."
     if workflow_run:
         wf_go_cmd += f" -run '{workflow_run}'"
     wf_cmd = (
@@ -876,8 +979,6 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
         "INTEGRATION_TESTS=true "
         f"TMI_SERVER_URL='{server_url}' "
         f"TEST_SERVER_URL='{server_url}' "
-        "TEST_REDIS_HOST=localhost "
-        "TEST_REDIS_PORT=6379 "
         + wf_go_cmd
     )
     with open(log_path, "a") as fh:
@@ -887,6 +988,7 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
             stderr=subprocess.STDOUT,
             check=False,
             cwd=str(project_root / "test" / "integration"),
+            env=test_env,
         )
     if workflow_result.returncode != 0:
         reason = build_failure_reason(log_path)

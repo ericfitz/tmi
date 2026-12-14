@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -100,9 +101,18 @@ func openIntegrationRedis(t *testing.T) redis.UniversalClient {
 			db = n
 		}
 	}
+	password := os.Getenv("TEST_REDIS_PASSWORD")
+	if path := os.Getenv("TEST_REDIS_PASSWORD_FILE"); path != "" {
+		// The oci target supplies the dev cluster's password in a file (#1358).
+		raw, err := os.ReadFile(path) // #nosec G304 -- path set by the test runner
+		if err != nil {
+			t.Fatalf("TEST_REDIS_PASSWORD_FILE: %v", err)
+		}
+		password = strings.TrimRight(string(raw), "\r\n")
+	}
 	opts := &redis.Options{
 		Addr:     fmt.Sprintf("%s:%s", host, port),
-		Password: os.Getenv("TEST_REDIS_PASSWORD"),
+		Password: password,
 		DB:       db,
 	}
 	if ca := os.Getenv("TEST_REDIS_TLS_CA_FILE"); ca != "" {
@@ -111,6 +121,9 @@ func openIntegrationRedis(t *testing.T) redis.UniversalClient {
 			t.Fatalf("TEST_REDIS_TLS_CA_FILE: %v", err)
 		}
 		tlsCfg.ServerName = host
+		if name := os.Getenv("TEST_REDIS_TLS_SERVER_NAME"); name != "" {
+			tlsCfg.ServerName = name // Redis reached under another name (#1358)
+		}
 		opts.TLSConfig = tlsCfg
 	}
 	return redis.NewClient(opts)

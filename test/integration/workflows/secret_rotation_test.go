@@ -82,6 +82,21 @@ func rotationTestClient(t *testing.T, user string) *framework.IntegrationClient 
 	return client
 }
 
+// rotationRedisOptions returns options for the Redis the server under test
+// uses, after checking what the Redis rotation tests need: a reachable Redis
+// and the password it currently requires, which is the OLD the rotation starts
+// from.
+func rotationRedisOptions(t *testing.T) *redis.Options {
+	t.Helper()
+	opts := framework.RequireHarnessRedis(t)
+	if opts.Password == "" {
+		t.Fatalf("Redis rotation prerequisite: no Redis password (TEST_REDIS_PASSWORD or TEST_REDIS_PASSWORD_FILE). " +
+			"The rotation starts from the password the server's Redis requires; make test-integration and " +
+			"make test-integration-oci supply it.")
+	}
+	return opts
+}
+
 // The Docker harness has no Reloader, so the running server never picks up the
 // new password: it only sees the post-retire window (OLD rejected for new
 // connections) until the inline restore below. This test therefore proves the
@@ -90,8 +105,7 @@ func rotationTestClient(t *testing.T, user string) *framework.IntegrationClient 
 func TestSecretRotationIntegration_RedisPassword(t *testing.T) {
 	client := rotationTestClient(t, "alice")
 
-	opts, err := framework.RedisOptions()
-	framework.AssertNoError(t, err, "redis options")
+	opts := rotationRedisOptions(t)
 	rdb := redis.NewClient(opts)
 	defer func() { _ = rdb.Close() }()
 	oldPassword := opts.Password
@@ -125,8 +139,7 @@ func TestSecretRotationIntegration_RedisPassword(t *testing.T) {
 
 	load := startAPILoad(t, client)
 	rot := rotator.NewRedisPasswordRotation(rotator.NewGoRedisACL(rdb))
-	err = rot.Run(ctx, env)
-	framework.AssertNoError(t, err, "rotation")
+	framework.AssertNoError(t, rot.Run(ctx, env), "rotation")
 
 	s, err := st.Get(ctx, "tmi-secrets")
 	framework.AssertNoError(t, err, "read rotated secret")
@@ -210,8 +223,7 @@ func TestSecretRotationIntegration_RedisResumeAfterOldPasswordGone(t *testing.T)
 	if os.Getenv("INTEGRATION_TESTS") != "true" {
 		t.Skip("Skipping integration test (set INTEGRATION_TESTS=true to run)")
 	}
-	opts, err := framework.RedisOptions()
-	framework.AssertNoError(t, err, "redis options")
+	opts := rotationRedisOptions(t)
 	oldPassword := opts.Password
 	ctx := context.Background()
 	clientWith := func(pw string) *redis.Client {
@@ -245,7 +257,7 @@ func TestSecretRotationIntegration_RedisResumeAfterOldPasswordGone(t *testing.T)
 	})
 
 	// Run 1 stops at phase swapped (rollout "timed out").
-	err = rotator.NewRedisPasswordRotation(rotator.NewGoRedisACL(oldClient)).Run(ctx, env)
+	err := rotator.NewRedisPasswordRotation(rotator.NewGoRedisACL(oldClient)).Run(ctx, env)
 	if err == nil {
 		t.Fatal("first run should stop at the simulated rollout timeout")
 	}
@@ -286,8 +298,11 @@ func TestSecretRotationIntegration_ReencryptUnderLoad(t *testing.T) {
 
 	// Seed one stale (plaintext) row straight into the DB so the first pass
 	// has real work. The value is random and never logged.
-	tdb, err := framework.NewTestDatabase()
-	framework.AssertNoError(t, err, "test database")
+	// NewDevDatabase is the database the server under test uses on every
+	// target: the isolated PostgreSQL on pg, the ADB behind TMI_DATABASE_URL
+	// on oci (#1358).
+	tdb, err := framework.NewDevDatabase()
+	framework.AssertNoError(t, err, "server database")
 	t.Cleanup(func() { _ = tdb.Close() }) // registered before the DELETE cleanup: LIFO runs DELETE first
 	raw := make([]byte, 16)
 	_, err = rand.Read(raw)
