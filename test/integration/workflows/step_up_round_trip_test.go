@@ -18,7 +18,7 @@ package workflows
 //   - INTEGRATION_TESTS=true
 //   - TMI server running (make dev-up)
 //   - OAuth stub running (make start-oauth-stub)
-//   - Redis reachable at localhost:6379
+//   - The Redis the server uses, reachable through TEST_REDIS_* (framework.RequireHarnessRedis)
 
 import (
 	"bytes"
@@ -58,6 +58,9 @@ func TestStepUpRoundTrip(t *testing.T) {
 	if err := framework.EnsureOAuthStubRunning(); err != nil {
 		t.Fatalf("OAuth stub not running: %v\nRun: make start-oauth-stub", err)
 	}
+
+	// Step 2 writes a refresh token to the Redis the server reads.
+	redisOpts := framework.RequireHarnessRedis(t)
 
 	// Open a DB connection for audit row verification.
 	db, err := framework.NewDevDatabase()
@@ -109,7 +112,7 @@ func TestStepUpRoundTrip(t *testing.T) {
 	legacyRefreshTokenID := "step-up-test-legacy-" + uuid.New().String()
 	legacySessionCreatedAt := time.Now().Unix() // valid session, just no auth_time
 
-	if err := writeRefreshTokenToRedis(t, legacyRefreshTokenID, adminInternalUUID, legacySessionCreatedAt); err != nil {
+	if err := writeRefreshTokenToRedis(t, redisOpts, legacyRefreshTokenID, adminInternalUUID, legacySessionCreatedAt); err != nil {
 		t.Fatalf("Failed to write legacy refresh token to Redis: %v", err)
 	}
 
@@ -259,23 +262,14 @@ func TestStepUpRoundTrip(t *testing.T) {
 // Value: "<userInternalUUID>|<sessionCreatedAtUnix>"
 // This is the pre-#355 format that causes RefreshToken() to mint a JWT with
 // auth_time = epoch zero (stale sentinel for StepUpMiddleware).
-func writeRefreshTokenToRedis(t *testing.T, refreshTokenID, userInternalUUID string, sessionCreatedAt int64) error {
+func writeRefreshTokenToRedis(t *testing.T, redisOpts *redis.Options, refreshTokenID, userInternalUUID string, sessionCreatedAt int64) error {
 	t.Helper()
 
-	opts, err := framework.RedisOptions()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rdb := redis.NewClient(opts)
+	rdb := redis.NewClient(redisOpts)
 	defer rdb.Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-
-	// Ping to give an early, clear error if Redis is unreachable.
-	if err := rdb.Ping(ctx).Err(); err != nil {
-		return fmt.Errorf("Redis not reachable at %s: %w", opts.Addr, err)
-	}
 
 	key := "refresh_token:" + refreshTokenID
 	val := fmt.Sprintf("%s|%d", userInternalUUID, sessionCreatedAt)

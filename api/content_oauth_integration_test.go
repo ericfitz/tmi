@@ -111,6 +111,9 @@ func openIntegrationRedis(t *testing.T) redis.UniversalClient {
 			t.Fatalf("TEST_REDIS_TLS_CA_FILE: %v", err)
 		}
 		tlsCfg.ServerName = host
+		if name := os.Getenv("TEST_REDIS_TLS_SERVER_NAME"); name != "" {
+			tlsCfg.ServerName = name // Redis reached under another name (#1358)
+		}
 		opts.TLSConfig = tlsCfg
 	}
 	return redis.NewClient(opts)

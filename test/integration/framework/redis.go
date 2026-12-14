@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"testing"
+	"time"
 
 	"github.com/ericfitz/tmi/internal/tlsconfig"
 	"github.com/redis/go-redis/v9"
@@ -31,7 +33,7 @@ func ClearRateLimits() error {
 
 // RedisOptions returns client options for the harness Redis: TEST_REDIS_HOST/
 // PORT/DB, TEST_REDIS_PASSWORD, and CA-pinned TLS when TEST_REDIS_TLS_CA_FILE
-// is set (scripts/run-integration-tests.py sets all of them). Without the CA
+// is set (scripts/run-integration-tests.py sets them). Without the CA
 // variable it is a plaintext client, for a developer pointing the tests at an
 // ad-hoc Redis.
 func RedisOptions() (*redis.Options, error) {
@@ -46,10 +48,38 @@ func RedisOptions() (*redis.Options, error) {
 		if err != nil {
 			return nil, fmt.Errorf("harness redis tls: %w", err)
 		}
-		tlsCfg.ServerName = host
+		// The certificate names the host by default. TEST_REDIS_TLS_SERVER_NAME
+		// overrides that for a Redis reached under another name, such as the
+		// dev cluster's Redis through a localhost port-forward (#1358).
+		tlsCfg.ServerName = getEnvOrDefault("TEST_REDIS_TLS_SERVER_NAME", host)
 		opts.TLSConfig = tlsCfg
 	}
 	return opts, nil
+}
+
+// RequireHarnessRedis returns options for the harness Redis after proving it
+// answers an authenticated PING, and fails the test at once with the settings
+// to fix when it does not. Tests that write to or reconfigure the Redis the
+// server uses call it first, so a missing prerequisite is reported as such and
+// not as a later, unrelated-looking assertion (#1358).
+func RequireHarnessRedis(t *testing.T) *redis.Options {
+	t.Helper()
+	opts, err := RedisOptions()
+	if err != nil {
+		t.Fatalf("harness Redis prerequisite: %v", err)
+	}
+	client := redis.NewClient(opts)
+	defer func() { _ = client.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		t.Fatalf("harness Redis prerequisite: no authenticated PING from %s (TLS: %t, password set: %t): %v\n"+
+			"This test needs the Redis the server under test uses. Run it through make test-integration or "+
+			"make test-integration-oci, which set TEST_REDIS_HOST, TEST_REDIS_PORT, TEST_REDIS_PASSWORD, "+
+			"TEST_REDIS_TLS_CA_FILE and TEST_REDIS_TLS_SERVER_NAME.",
+			opts.Addr, opts.TLSConfig != nil, opts.Password != "", err)
+	}
+	return opts
 }
 
 // TestRedisDB returns the Redis logical DB index for integration tests from
