@@ -953,7 +953,10 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
     # -tags oracle: framework.NewDevDatabase follows TMI_DATABASE_URL to the
     # ADB, so the admin drain/seed helpers act on the database the server is
     # actually using (#898).
-    wf_go_cmd = "go test -v -count=1 -timeout=15m -p 1 -tags oracle ./workflows/..."
+    # 30m, not the pg target's 15m: every request crosses the network to the
+    # ADB, and the workflows package alone ran past 15 minutes there (#1358;
+    # it takes about 9 minutes on the local PostgreSQL).
+    wf_go_cmd = "go test -v -count=1 -timeout=30m -p 1 -tags oracle ./workflows/..."
     if workflow_run:
         wf_go_cmd += f" -run '{workflow_run}'"
     wf_cmd = (
