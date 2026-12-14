@@ -1211,7 +1211,14 @@ func (h *WebSocketHub) CloseSession(diagramID string) {
 	slogging.Get().Info("Session %s terminated immediately by host %s", session.ID, session.Host.ProviderID)
 }
 
-// CleanupInactiveSessions removes sessions that are inactive or empty with grace period
+// emptySessionGracePeriod is how long a session that has no connected client
+// is kept by the periodic cleanup. A session is created over REST before its
+// host opens the WebSocket, so without it the 15-second cleanup tick could
+// remove a session the server had just reported as created (#1359).
+const emptySessionGracePeriod = 60 * time.Second
+
+// CleanupInactiveSessions removes sessions that are terminated, inactive, or
+// empty and older than emptySessionGracePeriod.
 func (h *WebSocketHub) CleanupInactiveSessions() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1222,6 +1229,7 @@ func (h *WebSocketHub) CleanupInactiveSessions() {
 	for diagramID, session := range h.Diagrams {
 		session.mu.RLock()
 		lastActivity := session.LastActivity
+		createdAt := session.CreatedAt
 		clientCount := len(session.Clients)
 		sessionState := session.State
 		session.mu.RUnlock()
@@ -1238,10 +1246,13 @@ func (h *WebSocketHub) CleanupInactiveSessions() {
 			// Check for inactivity timeout
 			shouldCleanup = true
 			cleanupReason = fmt.Sprintf("inactive for %v", h.InactivityTimeout)
-		case clientCount == 0:
-			// Check for empty sessions - immediate cleanup
+		case clientCount == 0 && now.Sub(createdAt) >= emptySessionGracePeriod:
+			// An empty session is kept until it is past the grace period, so
+			// the host has time to connect after creating it. A session that
+			// empties when its last user leaves is removed at once by
+			// CleanupEmptySessions.
 			shouldCleanup = true
-			cleanupReason = "empty session (immediate cleanup)"
+			cleanupReason = fmt.Sprintf("empty session older than %v", emptySessionGracePeriod)
 		}
 
 		if shouldCleanup {
