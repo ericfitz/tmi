@@ -44,6 +44,8 @@ class TestClusterRedisEnv(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
+        self.secret_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.secret_dir, ignore_errors=True))
         self.calls: list[list[str]] = []
         # (secret, jsonpath) -> CompletedProcess fields
         self.answers = {
@@ -62,7 +64,7 @@ class TestClusterRedisEnv(unittest.TestCase):
                 mock.patch.object(rit.shutil, "which", return_value=kubectl), \
                 mock.patch.object(rit, "_port_is_open", return_value=port_open), \
                 redirect_stdout(self.stdout), redirect_stderr(self.stderr):
-            return rit.cluster_redis_env(self.root)
+            return rit.cluster_redis_env(self.root, self.secret_dir)
 
     def test_usable_cluster_yields_the_tls_and_password_settings(self):
         env, problems = self._run()
@@ -73,9 +75,16 @@ class TestClusterRedisEnv(unittest.TestCase):
             "TEST_REDIS_PORT": "6379",
             "TEST_REDIS_TLS_CA_FILE": str(ca_file),
             "TEST_REDIS_TLS_SERVER_NAME": "redis",
-            "TEST_REDIS_PASSWORD": PASSWORD,
+            "TEST_REDIS_PASSWORD_FILE": str(self.secret_dir / "redis-password"),
         })
         self.assertEqual(ca_file.read_bytes(), CA)
+
+    def test_password_is_written_only_to_a_private_file(self):
+        env, _ = self._run()
+        password_file = Path(env["TEST_REDIS_PASSWORD_FILE"])
+        self.assertEqual(password_file.read_text(), PASSWORD)
+        self.assertEqual(password_file.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(PASSWORD, " ".join(env.values()))
 
     def test_every_kubectl_call_pins_context_and_namespace_and_escapes_the_key(self):
         self._run()
@@ -86,7 +95,8 @@ class TestClusterRedisEnv(unittest.TestCase):
         self.assertEqual(self.calls[1][-1], "jsonpath={.data.TMI_REDIS_PASSWORD}")
 
     def test_password_is_never_printed_or_passed_as_an_argument(self):
-        self._run()
+        env, _ = self._run()
+        self.assertNotIn(PASSWORD, " ".join(env.values()))
         self.assertNotIn(PASSWORD, self.stdout.getvalue() + self.stderr.getvalue())
         for call in self.calls:
             self.assertNotIn(PASSWORD, " ".join(call))
@@ -102,6 +112,7 @@ class TestClusterRedisEnv(unittest.TestCase):
         self.assertIn("Secret/tmi-secrets key TMI_REDIS_PASSWORD", problems[0])
         self.assertIn("missing or empty", problems[0])
         self.assertFalse((self.root / ".local" / "oci-redis-ca.crt").exists())
+        self.assertEqual(list(self.secret_dir.iterdir()), [])
 
     def test_unreadable_secret_reports_the_kubectl_error(self):
         self.answers["redis-tls"] = (1, "", 'Error from server (NotFound): secrets "redis-tls" not found\n')
@@ -136,11 +147,13 @@ class TestClusterRedisEnv(unittest.TestCase):
         self.assertEqual((env, problems), ({}, ["kubectl not found on PATH"]))
         self.assertEqual(self.calls, [])
 
-    def test_second_run_overwrites_the_ca_file(self):
+    def test_second_run_overwrites_the_ca_and_password_files(self):
         self._run()
         self.answers["redis-tls"] = (0, _b64(b"rotated\n"), "")
+        self.answers["tmi-secrets"] = (0, _b64(b"next-value"), "")
         env, _ = self._run()
         self.assertEqual(Path(env["TEST_REDIS_TLS_CA_FILE"]).read_bytes(), b"rotated\n")
+        self.assertEqual(Path(env["TEST_REDIS_PASSWORD_FILE"]).read_text(), "next-value")
 
 
 class TestRunOciStopsOnRedisProblems(unittest.TestCase):

@@ -90,8 +90,9 @@ func rotationRedisOptions(t *testing.T) *redis.Options {
 	t.Helper()
 	opts := framework.RequireHarnessRedis(t)
 	if opts.Password == "" {
-		t.Fatalf("Redis rotation prerequisite: TEST_REDIS_PASSWORD is empty. The rotation starts from the " +
-			"password the server's Redis requires; make test-integration and make test-integration-oci set it.")
+		t.Fatalf("Redis rotation prerequisite: no Redis password (TEST_REDIS_PASSWORD or TEST_REDIS_PASSWORD_FILE). " +
+			"The rotation starts from the password the server's Redis requires; make test-integration and " +
+			"make test-integration-oci supply it.")
 	}
 	return opts
 }

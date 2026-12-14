@@ -29,6 +29,7 @@ Targets:
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
 import binascii
 import http.client
@@ -751,7 +752,7 @@ def _port_is_open(host: str, port: str) -> bool:
         return False
 
 
-def cluster_redis_env(project_root: Path) -> tuple[dict[str, str], list[str]]:
+def cluster_redis_env(project_root: Path, secret_dir: Path) -> tuple[dict[str, str], list[str]]:
     """Return (TEST_REDIS_* variables, problems) for the dev cluster's Redis.
 
     The workflow tests write to the Redis the live server reads (step-up) and
@@ -761,9 +762,11 @@ def cluster_redis_env(project_root: Path) -> tuple[dict[str, str], list[str]]:
     it against the CA in Secret/redis-tls under the Service name, and
     authenticates with TMI_REDIS_PASSWORD from Secret/tmi-secrets.
 
-    The CA certificate is public and is written to .local/; the password stays
-    in memory and travels only in the environment of the go test child, as the
-    pg target does. It is never printed or put on a command line.
+    The CA certificate is public and is written to .local/. The password goes
+    kubectl stdout -> memory -> a 0600 file in secret_dir (a private directory
+    the caller removes), and the tests read it through
+    TEST_REDIS_PASSWORD_FILE. It never reaches a command line, the
+    environment, or a log.
     """
     if not shutil.which("kubectl"):
         return {}, ["kubectl not found on PATH"]
@@ -781,12 +784,16 @@ def cluster_redis_env(project_root: Path) -> tuple[dict[str, str], list[str]]:
     ca_file = project_root / ".local" / "oci-redis-ca.crt"
     ca_file.parent.mkdir(exist_ok=True)
     ca_file.write_bytes(ca)
+    password_file = secret_dir / "redis-password"
+    fd = os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(password)
     return {
         "TEST_REDIS_HOST": "localhost",
         "TEST_REDIS_PORT": OCI_REDIS_PORT,
         "TEST_REDIS_TLS_CA_FILE": str(ca_file),
         "TEST_REDIS_TLS_SERVER_NAME": OCI_REDIS_TLS_SERVER_NAME,
-        "TEST_REDIS_PASSWORD": password.decode(),
+        "TEST_REDIS_PASSWORD_FILE": str(password_file),
     }, []
 
 
@@ -872,13 +879,19 @@ def run_oci(project_root: Path, log_path: str) -> tuple[int, str | None]:
         return 2, None
 
     log_info("Server is ready")
-    redis_env, redis_problems = cluster_redis_env(project_root)
+    # mkdtemp creates the directory 0700; it holds the Redis password file and
+    # is removed when the run ends.
+    secret_dir = Path(tempfile.mkdtemp(prefix="tmi-oci-redis-"))
+    atexit.register(shutil.rmtree, secret_dir, ignore_errors=True)
+    redis_env, redis_problems = cluster_redis_env(project_root, secret_dir)
     if redis_problems:
         log_error("The dev cluster's Redis is not usable from the host; no test was run:")
         for problem in redis_problems:
             log_error(f"  - {problem}")
         return 2, None
-    test_env = {**os.environ, **redis_env}
+    # A TEST_REDIS_PASSWORD inherited from the caller would describe some other
+    # Redis; the file is the only source for this run.
+    test_env = {k: v for k, v in os.environ.items() if k != "TEST_REDIS_PASSWORD"} | redis_env
     ensure_oauth_stub(project_root)
     run_started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 

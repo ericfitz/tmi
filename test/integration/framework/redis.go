@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,15 +33,19 @@ func ClearRateLimits() error {
 }
 
 // RedisOptions returns client options for the harness Redis: TEST_REDIS_HOST/
-// PORT/DB, TEST_REDIS_PASSWORD, and CA-pinned TLS when TEST_REDIS_TLS_CA_FILE
+// PORT/DB, TEST_REDIS_PASSWORD or TEST_REDIS_PASSWORD_FILE, and CA-pinned TLS when TEST_REDIS_TLS_CA_FILE
 // is set (scripts/run-integration-tests.py sets them). Without the CA
 // variable it is a plaintext client, for a developer pointing the tests at an
 // ad-hoc Redis.
 func RedisOptions() (*redis.Options, error) {
 	host := getEnvOrDefault("TEST_REDIS_HOST", "localhost")
+	password, err := redisPassword()
+	if err != nil {
+		return nil, err
+	}
 	opts := &redis.Options{
 		Addr:     fmt.Sprintf("%s:%s", host, getEnvOrDefault("TEST_REDIS_PORT", "6379")),
-		Password: os.Getenv("TEST_REDIS_PASSWORD"),
+		Password: password,
 		DB:       TestRedisDB(),
 	}
 	if ca := os.Getenv("TEST_REDIS_TLS_CA_FILE"); ca != "" {
@@ -55,6 +60,27 @@ func RedisOptions() (*redis.Options, error) {
 		opts.TLSConfig = tlsCfg
 	}
 	return opts, nil
+}
+
+// redisPassword returns the harness Redis password: the content of the file
+// named by TEST_REDIS_PASSWORD_FILE when that is set (the oci target, where
+// the password is the dev cluster's and must not travel in the environment),
+// otherwise TEST_REDIS_PASSWORD. A named file that is unreadable or empty is
+// an error, never a silent fall back to no password.
+func redisPassword() (string, error) {
+	path := os.Getenv("TEST_REDIS_PASSWORD_FILE")
+	if path == "" {
+		return os.Getenv("TEST_REDIS_PASSWORD"), nil
+	}
+	raw, err := os.ReadFile(path) // #nosec G304 -- path set by the test runner
+	if err != nil {
+		return "", fmt.Errorf("TEST_REDIS_PASSWORD_FILE: %w", err)
+	}
+	password := strings.TrimRight(string(raw), "\r\n")
+	if password == "" {
+		return "", fmt.Errorf("TEST_REDIS_PASSWORD_FILE %s is empty", path)
+	}
+	return password, nil
 }
 
 // RequireHarnessRedis returns options for the harness Redis after proving it
@@ -75,8 +101,8 @@ func RequireHarnessRedis(t *testing.T) *redis.Options {
 	if err := client.Ping(ctx).Err(); err != nil {
 		t.Fatalf("harness Redis prerequisite: no authenticated PING from %s (TLS: %t, password set: %t): %v\n"+
 			"This test needs the Redis the server under test uses. Run it through make test-integration or "+
-			"make test-integration-oci, which set TEST_REDIS_HOST, TEST_REDIS_PORT, TEST_REDIS_PASSWORD, "+
-			"TEST_REDIS_TLS_CA_FILE and TEST_REDIS_TLS_SERVER_NAME.",
+			"make test-integration-oci, which set TEST_REDIS_HOST, TEST_REDIS_PORT, TEST_REDIS_TLS_CA_FILE, "+
+			"TEST_REDIS_PASSWORD or TEST_REDIS_PASSWORD_FILE, and (oci) TEST_REDIS_TLS_SERVER_NAME.",
 			opts.Addr, opts.TLSConfig != nil, opts.Password != "", err)
 	}
 	return opts
