@@ -18,7 +18,7 @@ require (
 )
 
 require (
-	cloud.google.com/go/auth v0.24.7 // indirect
+	cloud.google.com/go/auth v0.24.8 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -27,20 +27,20 @@ require (
 	github.com/alicebob/miniredis/v2 v2.41.0 // indirect
 	github.com/anthropics/anthropic-sdk-go v1.84.0 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
-	github.com/aws/aws-sdk-go-v2 v1.50.0 // indirect
-	github.com/aws/aws-sdk-go-v2/config v1.34.0 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.22.0 // indirect
-	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.14 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.17 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.17 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.17 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.29 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.17 // indirect
-	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/signin v1.16.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.41.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sts v1.57.0 // indirect
+	github.com/aws/aws-sdk-go-v2 v1.51.0 // indirect
+	github.com/aws/aws-sdk-go-v2/config v1.34.1 // indirect
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.1 // indirect
+	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.15 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.18 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.18 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.18 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.30 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.18 // indirect
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/signin v1.16.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sso v1.41.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.1 // indirect
+	github.com/aws/aws-sdk-go-v2/service/sts v1.57.1 // indirect
 	github.com/aws/smithy-go v1.31.0 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
@@ -70,7 +70,7 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-openapi/core/json v0.0.5 // indirect
-	github.com/go-openapi/go-yaml v0.0.6 // indirect
+	github.com/go-openapi/go-yaml v0.0.7 // indirect
 	github.com/go-openapi/jsonpointer v1.0.4 // indirect
 	github.com/go-openapi/jsonreference v1.0.4 // indirect
 	github.com/go-openapi/swag v0.30.1 // indirect
@@ -161,7 +161,7 @@ require (
 	github.com/xuri/efp v0.0.3-0.20260924042702-217b81952dec // indirect
 	github.com/xuri/excelize/v2 v2.11.1 // indirect
 	github.com/xuri/nfp v0.0.2-0.20250530014748-2ddeb826f9a9 // indirect
-	github.com/yuin/goldmark v1.8.7 // indirect
+	github.com/yuin/goldmark v1.8.8 // indirect
 	github.com/yuin/gopher-lua v1.1.2 // indirect
 	go.mongodb.org/mongo-driver/v2 v2.11.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
@@ -183,7 +183,7 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/arch v0.34.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
