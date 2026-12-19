@@ -13,10 +13,10 @@ You are executing the TMI comprehensive test suite. This skill runs all test lev
 The test suite runs in the following order, with each stage only running if the previous stage passed:
 
 1. **Environment Setup** - Clean and rebuild the server (PostgreSQL by default)
-2. **Unit Tests** - Fast tests with no external dependencies (~5-10 seconds)
-3. **Integration Tests** - Full database integration tests (~30-60 seconds)
-4. **API Tests** - Postman/Newman API test suite (~2 minutes)
-5. **CATS Fuzzing** - Security fuzzing with CATS (~9 minutes)
+2. **Unit Tests** - Fast tests with no external dependencies
+3. **Integration Tests** - Full database integration tests
+4. **API Tests** - Postman/Newman API test suite
+5. **CATS Fuzzing** - Security fuzzing with CATS
 
 ## Database Configuration
 
@@ -34,11 +34,13 @@ The test suite runs in the following order, with each stage only running if the 
 Stop any running server and clean up, then rebuild and start fresh:
 
 ```bash
-make dev-down
+make dev-down CLUSTER=docker-desktop
 make clean-everything
 make build-server
-make dev-up
+make dev-up CLUSTER=docker-desktop
 ```
+
+`CLUSTER` is required on every `dev-*` target; use `CLUSTER=k3s` only if the user asks for the remote cluster.
 
 **Note**: Database reset is NOT performed by default. Only reset the database if explicitly instructed by the user.
 
@@ -102,7 +104,7 @@ If API tests passed, run CATS security fuzzing:
 make cats-fuzz
 ```
 
-This takes approximately 30-40 minutes. The output will show progress through various fuzzers. Check status every 5 minutes until the 25 minute mark, and then every minute until completion.
+The output will show progress through various fuzzers.
 
 ### Step 5: Analyze CATS Results
 
@@ -151,7 +153,6 @@ If any stage fails:
 ## Important Notes
 
 - **False positives**: CATS will flag some responses (e.g. 401/403 from auth testing) as "errors" but these are expected. The rule set in `test/cats/false-positives.yaml` classifies these; matched rows are flagged via the `is_false_positive` column.
-- **CATS duration**: The fuzzing stage takes ~9 minutes - this is normal
 - **Server must be running**: All tests except unit tests require the dev server (`make dev-up`)
 - **Database required**: Integration and API tests require PostgreSQL (`make start-database`)
 - **Clean state**: Starting with `make clean-everything` ensures no stale state affects results

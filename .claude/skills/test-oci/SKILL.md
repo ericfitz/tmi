@@ -20,10 +20,10 @@ Before running this skill, ensure:
 The test suite runs in the following order, with each stage only running if the previous stage passed:
 
 1. **Environment Setup** - Clean and rebuild the server with Oracle support
-2. **Unit Tests** - Fast tests with no external dependencies (~5-10 seconds)
-3. **Integration Tests (OCI)** - Full Oracle ADB integration tests (~30-60 seconds)
-4. **API Tests** - Postman/Newman API test suite (~2 minutes)
-5. **CATS Fuzzing (OCI)** - Security fuzzing with CATS (~9 minutes)
+2. **Unit Tests** - Fast tests with no external dependencies
+3. **Integration Tests (OCI)** - Full Oracle ADB integration tests
+4. **API Tests** - Postman/Newman API test suite
+5. **CATS Fuzzing (OCI)** - Security fuzzing with CATS
 
 ## Execution Instructions
 
@@ -32,18 +32,13 @@ The test suite runs in the following order, with each stage only running if the 
 First, stop any running server and clean up, then rebuild with Oracle support and start fresh:
 
 ```bash
-make dev-down
+make dev-down CLUSTER=docker-desktop
 make clean-everything
 ```
 
-Build the server with Oracle support:
+Start the development environment with OCI (this builds the server with `-tags oracle`):
 ```bash
-. scripts/oci-env.sh && go build -tags oracle -o bin/tmiserver ./cmd/server/
-```
-
-Start the development environment with OCI:
-```bash
-make dev-up DB=oracle
+make dev-up DB=oracle CLUSTER=docker-desktop
 ```
 
 Wait for the server to be fully ready before proceeding. You can verify with:
@@ -98,7 +93,7 @@ If API tests passed, run CATS security fuzzing against the OCI-backed server:
 make cats-fuzz-oci
 ```
 
-This takes approximately 9 minutes. The output will show progress through various fuzzers.
+The output will show progress through various fuzzers.
 
 ### Step 5: Analyze CATS Results
 
@@ -144,7 +139,6 @@ If any stage fails:
 - **Oracle Support**: The server must be built with `-tags oracle` for OCI support. The `make dev-up DB=oracle` target handles this automatically.
 - **CATS Seeding Tool**: Seeding runs through `bin/tmi-dbtool`, which must also be built with Oracle support. `make cats-seed-oci` (a prerequisite of `make cats-fuzz-oci`) calls `scripts/run-dbtool.py --oci`, which builds it with `-tags oracle` automatically after sourcing `scripts/oci-env.sh`. There is no separate build target, and `bin/cats-seed` is a pre-migration artifact that is no longer built or used.
 - **False positives**: CATS will flag some responses (e.g. 401/403 from auth testing) as "errors" but these are expected. The rule set in `test/cats/false-positives.yaml` classifies these; matched rows are flagged via the `is_false_positive` column.
-- **CATS duration**: The fuzzing stage takes ~9 minutes - this is normal
 - **Server must be running**: All tests except unit tests require the dev server (`make dev-up DB=oracle`)
 - **Redis required**: API and CATS tests require Redis (`make start-redis` - started automatically by `dev-up DB=oracle`)
 - **No server restart during tests**: The API tests and CATS fuzzing run against the already-running server; they do not restart it
