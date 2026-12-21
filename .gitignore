@@ -75,6 +75,7 @@
 # Explicitly ignore unwanted files and directories
 *.log
 **/logs/
+!.claude/skills/logs/
 .DS_Store
 config-development.yml
 config-production.yml
