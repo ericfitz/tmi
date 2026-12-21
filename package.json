@@ -1,6 +1,6 @@
 {
   "devDependencies": {
-    "@redocly/cli": "^2.91.0",
+    "@redocly/cli": "^2.97.0",
     "@stoplight/spectral-cli": "^6.17.1"
   },
   "scripts": {
