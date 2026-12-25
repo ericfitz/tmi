@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -590,6 +591,30 @@ func TestValidateAuthorizationEntriesWithFormat(t *testing.T) {
 			errorMsg:    "Authorization subject at index 1 cannot be empty",
 		},
 		{
+			name: "320-char email provider_id accepted",
+			authList: []Authorization{
+				{
+					PrincipalType: AuthorizationPrincipalTypeUser,
+					Provider:      "tmi",
+					ProviderId:    strings.Repeat("a", 64) + "@" + strings.Repeat("b", 251) + ".com", // 320 chars
+					Role:          RoleReader,
+				},
+			},
+			expectError: false,
+		},
+		{
+			name: "500-char provider_id accepted",
+			authList: []Authorization{
+				{
+					PrincipalType: AuthorizationPrincipalTypeUser,
+					Provider:      "tmi",
+					ProviderId:    strings.Repeat("x", maxAuthorizationProviderIDLen),
+					Role:          RoleReader,
+				},
+			},
+			expectError: false,
+		},
+		{
 			name: "subject too long",
 			authList: []Authorization{
 				{
@@ -599,10 +624,10 @@ func TestValidateAuthorizationEntriesWithFormat(t *testing.T) {
 				{
 					PrincipalType: AuthorizationPrincipalTypeUser,
 					Provider:      "tmi",
-					ProviderId:    string(make([]byte, 256)), Role: RoleWriter}, // 256 chars
+					ProviderId:    strings.Repeat("x", maxAuthorizationProviderIDLen+1), Role: RoleWriter}, // 501 chars
 			},
 			expectError: true,
-			errorMsg:    "exceeds maximum length of 255 characters",
+			errorMsg:    "exceeds maximum length of 500 characters",
 		},
 		{
 			name: "invalid role",

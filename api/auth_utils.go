@@ -404,11 +404,11 @@ func ValidateAuthorizationEntriesWithFormat(authList []Authorization) error {
 			}
 		}
 
-		if len(auth.ProviderId) > 255 {
+		if len(auth.ProviderId) > maxAuthorizationProviderIDLen {
 			return &RequestError{
 				Status:  http.StatusBadRequest,
 				Code:    errcode.InvalidInput,
-				Message: fmt.Sprintf("Authorization subject '%s' exceeds maximum length of 255 characters", auth.ProviderId),
+				Message: fmt.Sprintf("Authorization subject '%s' exceeds maximum length of %d characters", auth.ProviderId, maxAuthorizationProviderIDLen),
 			}
 		}
 

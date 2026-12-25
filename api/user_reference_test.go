@@ -134,6 +134,30 @@ func TestUserReference_IsScopedToProvider(t *testing.T) {
 	assert.Equal(t, want, grantedUser(t, db, userEntry("google", "bob@example.com", "")), "by email")
 }
 
+// Email lookups must match regardless of letter case (#1379).
+func TestUserReference_EmailLookupIsCaseInsensitive(t *testing.T) {
+	db := setupAuthSubjectTestDB(t)
+	alice := addUser(t, db, "google", "google-alice", "Alice@Example.com")
+	bob := addUser(t, db, "google", "", "bob@example.com")
+
+	assert.Equal(t, alice, grantedUser(t, db, userEntry("google", "", "alice@example.com")), "lowercase email matches mixed-case row")
+	assert.Equal(t, alice, grantedUser(t, db, userEntry("google", "ALICE@EXAMPLE.COM", "")), "uppercase email-shaped provider_id matches mixed-case row")
+
+	entry := userEntry("google", "", "BOB@EXAMPLE.COM")
+	require.NoError(t, EnrichAuthorizationEntry(context.Background(), db, &entry))
+	assert.Equal(t, "bob@example.com", entry.ProviderId)
+	assert.Equal(t, bob, grantedUser(t, db, entry))
+
+	var userCount int64
+	require.NoError(t, db.Model(&models.User{}).Count(&userCount).Error)
+	assert.Equal(t, int64(2), userCount, "case-different email must reuse the existing pending user rather than creating a duplicate")
+
+	assert.True(t, SamePrincipal(
+		ResolvedUser{Provider: "google", ProviderID: "Bob@Example.com", Email: "Bob@Example.com", IDIsEmail: true},
+		ResolvedUser{Provider: "google", ProviderID: "bob@example.com", Email: "bob@example.com", IDIsEmail: true},
+	))
+}
+
 // A user who has not signed in yet has no provider_user_id. The API must
 // return a usable provider_id for them and accept that entry back (#1375).
 func TestAuthorization_PendingUserRoundTrips(t *testing.T) {

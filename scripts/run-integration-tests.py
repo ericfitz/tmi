@@ -338,21 +338,36 @@ def ensure_redis(project_root: Path, tls_dir: Path) -> bool:
     """
     scripts_dir = project_root / "scripts"
     try:
-        subprocess.run(
+        start = subprocess.run(
             ["uv", "run", str(scripts_dir / "manage-redis.py"), "--test",
              "--tls-dir", str(tls_dir), "start"],
-            cwd=str(project_root), check=False, capture_output=True,
+            cwd=str(project_root), check=False, capture_output=True, text=True,
         )
     except OSError as exc:
         log_error(f"Could not start the test Redis container: {exc}")
         return False
+    start_detail = (start.stderr or start.stdout or "").strip()
     # ensure_container reuses an existing container as-is, so a pre-TLS
-    # (plaintext, password-less) one survives --tls-dir; refuse it loudly.
-    args = subprocess.run(
+    # (plaintext, password-less) one survives --tls-dir; refuse it loudly, but
+    # only once docker inspect actually succeeds against an existing container.
+    inspect = subprocess.run(
         ["docker", "inspect", "-f", '{{join .Args " "}}', TEST_REDIS_CONTAINER],
         check=False, capture_output=True, text=True,
-    ).stdout
-    if "/tls/redis.conf" not in args:
+    )
+    if inspect.returncode != 0:
+        if start.returncode != 0:
+            msg = f"Could not start the test Redis container (exit {start.returncode})"
+            if start_detail:
+                msg = f"{msg}: {start_detail}"
+            log_error(msg)
+        else:
+            inspect_detail = (inspect.stderr or inspect.stdout or "").strip()
+            msg = f"Could not inspect {TEST_REDIS_CONTAINER} (exit {inspect.returncode})"
+            if inspect_detail:
+                msg = f"{msg}: {inspect_detail}"
+            log_error(msg)
+        return False
+    if "/tls/redis.conf" not in inspect.stdout:
         log_error("stale plaintext test Redis container; run: "
                   "uv run scripts/manage-redis.py --test clean")
         return False
@@ -361,6 +376,12 @@ def ensure_redis(project_root: Path, tls_dir: Path) -> bool:
         check=False, capture_output=True, text=True,
     ).stdout
     if f":{TEST_REDIS_HOST_PORT}" in published:
+        if start.returncode != 0:
+            msg = f"Could not start the test Redis container (exit {start.returncode})"
+            if start_detail:
+                msg = f"{msg}: {start_detail}"
+            log_error(msg)
+            return False
         return True
     listeners = subprocess.run(
         ["lsof", "-nP", f"-iTCP:{TEST_REDIS_HOST_PORT}", "-sTCP:LISTEN"],
@@ -369,6 +390,7 @@ def ensure_redis(project_root: Path, tls_dir: Path) -> bool:
     log_error(
         f"Container {TEST_REDIS_CONTAINER} is not publishing localhost:{TEST_REDIS_HOST_PORT} "
         f"(docker port: {published.strip() or 'none'}). Refusing to run against a foreign Redis (#778)."
+        + (f"\nmanage-redis.py output:\n{start_detail}" if start.returncode != 0 and start_detail else "")
         + (f"\nCurrent listeners on {TEST_REDIS_HOST_PORT}:\n{listeners}" if listeners else "")
     )
     return False

@@ -99,7 +99,7 @@ func (r *GormContentFeedbackRepository) List(ctx context.Context, threatModelID 
 	q := r.db.WithContext(ctx).Where("threat_model_id = ?", threatModelID)
 	q = r.applyFilter(q, filter)
 	var rows []models.ContentFeedback
-	if err := q.Order("created_at DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := q.Order("created_at DESC, id ASC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
 		return nil, dberrors.Classify(err)
 	}
 	return rows, nil

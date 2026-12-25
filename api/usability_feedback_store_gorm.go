@@ -54,7 +54,7 @@ func (r *GormUsabilityFeedbackRepository) Get(ctx context.Context, id string) (*
 func (r *GormUsabilityFeedbackRepository) List(ctx context.Context, filter UsabilityFeedbackListFilter, offset, limit int) ([]models.UsabilityFeedback, error) {
 	q := r.applyFilter(r.db.WithContext(ctx), filter)
 	var rows []models.UsabilityFeedback
-	if err := q.Order("created_at DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := q.Order("created_at DESC, id ASC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
 		return nil, dberrors.Classify(err)
 	}
 	return rows, nil

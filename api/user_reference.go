@@ -8,6 +8,7 @@ import (
 	"github.com/ericfitz/tmi/internal/dberrors"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // principalProviderID returns the provider_id the API reports for a user. A
@@ -37,10 +38,26 @@ func isEmailAddress(s string) bool {
 // email is the last resort: before #1375, shares with people who had not
 // signed in created such rows.
 func findUserByReference(tx *gorm.DB, provider, providerID, email string) (*models.User, error) {
-	lookup := func(column, value string) (*models.User, error) {
+	lookupByProviderUserID := func(value string) (*models.User, error) {
 		var user models.User
 		// ColumnMap: Oracle needs uppercase column names in map conditions.
-		err := tx.Where(ColumnMap(tx.Name(), map[string]any{"provider": provider, column: value})).First(&user).Error
+		err := tx.Where(ColumnMap(tx.Name(), map[string]any{"provider": provider, "provider_user_id": value})).First(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrUserNotFound
+		}
+		if err != nil {
+			return nil, dberrors.Classify(err)
+		}
+		return &user, nil
+	}
+
+	lookupByEmail := func(value string) (*models.User, error) {
+		var user models.User
+		// ColumnMap + Col: Oracle needs uppercase column names in map and expression conditions.
+		err := tx.
+			Where(ColumnMap(tx.Name(), map[string]any{"provider": provider})).
+			Where(clause.Expr{SQL: "LOWER(?) = LOWER(?)", Vars: []any{Col(tx.Name(), "email"), value}}).
+			First(&user).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
 		}
@@ -52,7 +69,7 @@ func findUserByReference(tx *gorm.DB, provider, providerID, email string) (*mode
 
 	if providerID != "" {
 		byEmail := isEmailAddress(providerID)
-		user, err := lookup("provider_user_id", providerID)
+		user, err := lookupByProviderUserID(providerID)
 		if err != nil && !errors.Is(err, ErrUserNotFound) {
 			return nil, err
 		}
@@ -64,7 +81,7 @@ func findUserByReference(tx *gorm.DB, provider, providerID, email string) (*mode
 			}
 		}
 		if byEmail {
-			if holder, err := lookup("email", providerID); !errors.Is(err, ErrUserNotFound) {
+			if holder, err := lookupByEmail(providerID); !errors.Is(err, ErrUserNotFound) {
 				return holder, err
 			}
 			if user != nil && held == "" {
@@ -73,7 +90,7 @@ func findUserByReference(tx *gorm.DB, provider, providerID, email string) (*mode
 		}
 	}
 	if email != "" {
-		return lookup("email", email)
+		return lookupByEmail(email)
 	}
 	return nil, ErrUserNotFound
 }
