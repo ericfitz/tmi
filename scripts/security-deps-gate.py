@@ -29,7 +29,8 @@ Usage:
 
 Required env (CI):
     GITHUB_REPOSITORY = owner/repo
-    GH_TOKEN          = a token with security_events:read on the repo
+    GH_TOKEN          = a token that can read the repo's Dependabot alerts
+                        (in Actions: permissions vulnerability-alerts: read)
 
 Local use:
     Requires the gh CLI to be authenticated. Auto-detects the repo from
