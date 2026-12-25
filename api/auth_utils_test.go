@@ -240,7 +240,8 @@ func TestApplyOwnershipTransferRule(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := ApplyOwnershipTransferRule(tt.authList, tt.originalOwner, tt.newOwner)
+			result := ApplyOwnershipTransferRule(tt.authList,
+				User{Provider: "tmi", ProviderId: tt.originalOwner}, User{Provider: "tmi", ProviderId: tt.newOwner})
 			assert.Equal(t, tt.expected, result)
 		})
 	}

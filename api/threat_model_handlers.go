@@ -186,19 +186,6 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		return
 	}
 
-	// Create authorizations array with owner as first entry
-	authorizations := []Authorization{
-		{
-			PrincipalType: AuthorizationPrincipalTypeUser,
-			Provider:      userIdp,
-			ProviderId:    user.ProviderID, // Use OAuth provider ID from JWT "sub" claim
-			Role:          RoleOwner,
-		},
-	}
-
-	// Add any additional authorization subjects from the request
-	authorizations = append(authorizations, request.Authorization...)
-
 	// Create User object for owner and created_by
 	userObj := User{
 		PrincipalType: UserPrincipalTypeUser,
@@ -207,6 +194,10 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		DisplayName:   userDisplayName,
 		Email:         openapi_types.Email(user.Email),
 	}
+
+	// Create authorizations array with owner as first entry, then any
+	// additional authorization subjects from the request
+	authorizations := append([]Authorization{ownerAuthorization(userObj)}, request.Authorization...)
 
 	// Sanitize text fields (defense-in-depth)
 	request.Name = SanitizePlainText(request.Name)
@@ -361,7 +352,7 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 			ThreatModelID: createdTM.Id.String(),
 			ObjectID:      createdTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), createdTM.Owner.Provider, createdTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), createdTM.Owner),
 			Data: map[string]any{
 				"name":        createdTM.Name,
 				"description": createdTM.Description,
@@ -550,6 +541,10 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 			HandleRequestError(c, ForbiddenError("Only the owner can change ownership or authorization"))
 			return
 		}
+	} else {
+		// Save the stored entries, not the caller's copies: authorizationEqual
+		// ignores email, which can decide whom an entry names (#1375).
+		updatedTM.Authorization = tm.Authorization
 	}
 
 	// Validate authorization changes if present
@@ -619,7 +614,7 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 			ThreatModelID: updatedTM.Id.String(),
 			ObjectID:      updatedTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), updatedTM.Owner.Provider, updatedTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), updatedTM.Owner),
 			Data: map[string]any{
 				"name":        updatedTM.Name,
 				"description": updatedTM.Description,
@@ -738,8 +733,10 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 		slogging.Get().WithContext(c).Warn("ThreatModelStore is not a database store, skipping enrichment")
 	}
 
-	// Enrich authorization entries if database is available
-	if db != nil {
+	// Enrich authorization entries if database is available. An unchanged ACL is
+	// left alone: enriching it could rename a stored entry, and a writer's patch
+	// would then look like an authorization change (#1375).
+	if db != nil && !authorizationEqual(derefAuthSlice(existingTM.Authorization), derefAuthSlice(modifiedTM.Authorization)) {
 		authList := derefAuthSlice(modifiedTM.Authorization)
 		slogging.Get().WithContext(c).Debug("[HANDLER] Enriching %d authorization entries before save", len(authList))
 		for i, auth := range authList {
@@ -869,7 +866,7 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 			ThreatModelID: modifiedTM.Id.String(),
 			ObjectID:      modifiedTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), modifiedTM.Owner.Provider, modifiedTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), modifiedTM.Owner),
 			Data: map[string]any{
 				"name":        modifiedTM.Name,
 				"description": modifiedTM.Description,
@@ -951,7 +948,7 @@ func (h *ThreatModelHandler) DeleteThreatModel(c *gin.Context) {
 			ThreatModelID: tm.Id.String(),
 			ObjectID:      tm.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), tm.Owner.Provider, tm.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), tm.Owner),
 			Data: map[string]any{
 				"name": tm.Name,
 			},
@@ -1282,7 +1279,7 @@ func (h *ThreatModelHandler) applyThreatModelBusinessRules(modifiedTM *ThreatMod
 
 	// Rule 1: If owner is changing, add original owner to authorization with owner role
 	if ownerChanging {
-		transferred := ApplyOwnershipTransferRule(derefAuthSlice(modifiedTM.Authorization), existingTM.Owner.ProviderId, modifiedTM.Owner.ProviderId)
+		transferred := ApplyOwnershipTransferRule(derefAuthSlice(modifiedTM.Authorization), existingTM.Owner, modifiedTM.Owner)
 		modifiedTM.Authorization = &transferred
 	}
 

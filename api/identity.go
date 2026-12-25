@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -217,6 +218,10 @@ type ResolvedUser struct {
 	ProviderID   string // Provider-assigned unique identifier (OAuth sub / SAML NameID)
 	Email        string // User's email address (mutable contact attribute, not identity)
 	DisplayName  string // Human-readable display name
+
+	// IDIsEmail marks a user read from an API entry whose provider_id is their
+	// own email. They may not have signed in yet (principalProviderID).
+	IDIsEmail bool
 }
 
 // IsEmpty returns true if the ResolvedUser has no identity fields set.
@@ -267,6 +272,7 @@ func ResolvedUserFromUser(u User) ResolvedUser {
 		ProviderID:  u.ProviderId,
 		Email:       string(u.Email),
 		DisplayName: u.DisplayName,
+		IDIsEmail:   u.ProviderId != "" && strings.EqualFold(u.ProviderId, string(u.Email)),
 	}
 }
 
@@ -279,6 +285,7 @@ func ResolvedUserFromAuthorization(auth Authorization) ResolvedUser {
 	}
 	if auth.Email != nil {
 		ru.Email = string(*auth.Email)
+		ru.IDIsEmail = auth.ProviderId != "" && strings.EqualFold(auth.ProviderId, ru.Email)
 	}
 	if auth.DisplayName != nil {
 		ru.DisplayName = *auth.DisplayName
@@ -394,7 +401,10 @@ func GetResourceRole(c *gin.Context) (Role, error) {
 // 2. If both have Provider AND ProviderID: match on (provider, provider_id)
 // 3. Otherwise: return false (insufficient information)
 //
-// Email is NEVER used for identity comparison.
+// Email never makes two principals the same, but it can rule a match out: the
+// API reports a user who has not signed in with their email as provider_id, and
+// another account's provider_user_id may have the same text. When either side
+// may be such a user (IDIsEmail), the emails must match.
 func SamePrincipal(a, b ResolvedUser) bool {
 	// Step 1: UUID comparison (highest priority)
 	if a.InternalUUID != "" && b.InternalUUID != "" {
@@ -413,7 +423,13 @@ func SamePrincipal(a, b ResolvedUser) bool {
 
 	// Step 2: Provider + ProviderID comparison
 	if a.Provider != "" && a.ProviderID != "" && b.Provider != "" && b.ProviderID != "" {
-		return a.Provider == b.Provider && a.ProviderID == b.ProviderID
+		if a.Provider != b.Provider || a.ProviderID != b.ProviderID {
+			return false
+		}
+		if a.IDIsEmail || b.IDIsEmail {
+			return strings.EqualFold(a.Email, b.Email)
+		}
+		return true
 	}
 
 	// Step 3: Insufficient information

@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/ericfitz/tmi/api/models"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"github.com/stretchr/testify/assert"
@@ -147,4 +151,112 @@ func TestAuthorization_PendingUserRoundTrips(t *testing.T) {
 	require.NoError(t, EnrichAuthorizationEntry(context.Background(), db, &got[0]))
 	assert.Equal(t, "bob@example.com", got[0].ProviderId)
 	assert.Equal(t, bob, grantedUser(t, db, got[0]))
+}
+
+// Someone else may hold an account whose provider_user_id is a pending user's
+// email. A share with, or a threat model owned by, the pending user is not
+// theirs.
+func TestPendingUserGrant_IsNotUsableByMatchingProviderID(t *testing.T) {
+	db := setupAuthSubjectTestDB(t)
+	addUser(t, db, "google", "bob@example.com", "carol@example.com")
+	carol := ResolvedUser{Provider: "google", ProviderID: "bob@example.com", Email: "carol@example.com"}
+	entry := userEntry("google", "bob@example.com", "")
+	entry.Role = AuthorizationRoleOwner
+	require.NoError(t, EnrichAuthorizationEntry(context.Background(), db, &entry))
+
+	store := NewGormThreatModelStore(db)
+	tmID := uuid.New().String()
+	require.NoError(t, store.saveAuthorizationTx(db, tmID, []Authorization{entry}))
+	acl, err := store.loadAuthorization(tmID)
+	require.NoError(t, err)
+	other := User{Provider: "google", ProviderId: "google-dan", Email: "dan@example.com"}
+	pending := User{Provider: "google", ProviderId: "bob@example.com", Email: "bob@example.com"}
+	assert.False(t, AccessCheckWithGroups(carol, nil, RoleReader, AuthorizationData{Type: AuthTypeTMI10, Owner: other, Authorization: acl}), "shared")
+	assert.False(t, AccessCheckWithGroups(carol, nil, RoleReader, AuthorizationData{Type: AuthTypeTMI10, Owner: pending}), "owner")
+
+	require.NoError(t, db.AutoMigrate(&models.SurveyResponseAccess{}))
+	pendingID := grantedUser(t, db, entry)
+	responseID := uuid.New().String()
+	require.NoError(t, db.Create(&models.SurveyResponseAccess{
+		SurveyResponseID: models.DBVarchar(responseID), SubjectType: "user",
+		UserInternalUUID: models.NewNullableDBVarchar(&pendingID), Role: "owner",
+	}).Error)
+	surveyACL, err := (&GormSurveyResponseStore{db: db}).loadAuthorization(context.Background(), responseID)
+	require.NoError(t, err)
+	require.Len(t, surveyACL, 1)
+	assert.False(t, AccessCheckWithGroups(carol, nil, RoleReader, AuthorizationData{Type: AuthTypeTMI10, Owner: other, Authorization: surveyACL}), "survey response")
+}
+
+// Entries the server builds itself must name the same account the user has,
+// even when the provider's ID for them is an address other than their email.
+func TestServerBuiltEntries_ResolveToTheSameUser(t *testing.T) {
+	db := setupAuthSubjectTestDB(t)
+	dana := addUser(t, db, "saml", "dana@corp.example.com", "dana@example.com")
+	user := User{Provider: "saml", ProviderId: "dana@corp.example.com", Email: "dana@example.com"}
+
+	assert.Equal(t, dana, grantedUser(t, db, ownerAuthorization(user)), "owner")
+	assert.Equal(t, dana, grantedUser(t, db, ApplySecurityReviewerRule(nil, &user)[0]), "security reviewer")
+	assert.Equal(t, dana, grantedUser(t, db, ApplyOwnershipTransferRule(nil, user, User{ProviderId: "new-owner"})[0]), "previous owner")
+}
+
+// A writer may send the ACL back but not change whom it names. Entries from
+// before #1375 must not make their request look like an ACL change.
+func TestWriterUpdate_KeepsStoredGrants(t *testing.T) {
+	tmStore, ds, owner, tmID := setupStampedStores(t)
+	origTM, origDiagram := ThreatModelStore, DiagramStore
+	defer func() { ThreatModelStore, DiagramStore = origTM, origDiagram }()
+	ThreatModelStore, DiagramStore = tmStore, ds
+	provider := string(owner.Provider)
+	addUser(t, ds.db, provider, "old@example.com", "")
+	addUser(t, ds.db, provider, "", "bob@example.com")
+	addUser(t, ds.db, provider, "wendy", "wendy@example.com")
+	require.NoError(t, tmStore.saveAuthorizationTx(ds.db, tmID, []Authorization{
+		userEntry(provider, "old@example.com", ""),
+		userEntry(provider, "bob@example.com", ""),
+		{PrincipalType: AuthorizationPrincipalTypeUser, Provider: provider, ProviderId: "wendy", Role: RoleWriter},
+	}))
+	addUser(t, ds.db, provider, "real-old", "old@example.com")
+	addUser(t, ds.db, provider, "bob@example.com", "wendy2@example.com")
+
+	wendy := models.User{Provider: owner.Provider, Email: "wendy@example.com"}
+	id := "wendy"
+	wendy.ProviderUserID = models.NewNullableDBVarchar(&id)
+	r := ginWithUser(&wendy)
+	r.Use(func(c *gin.Context) { c.Set("userRole", RoleWriter) })
+	h := NewThreatModelHandler(NewWebSocketHubForTests())
+	r.PATCH("/threat_models/:threat_model_id", h.PatchThreatModel)
+	r.PUT("/threat_models/:threat_model_id", h.UpdateThreatModel)
+
+	redirected, err := tmStore.loadAuthorization(tmID)
+	require.NoError(t, err)
+	for i := range redirected {
+		redirected[i].DisplayName = nil
+		if redirected[i].ProviderId == "bob@example.com" {
+			e := openapi_types.Email("wendy2@example.com")
+			redirected[i].Email = &e
+		}
+	}
+	for _, tt := range []struct {
+		name, method, contentType string
+		body                      any
+	}{
+		{"put email", "PUT", "application/json", map[string]any{"name": "n", "threat_model_framework": "STRIDE", "authorization": redirected}},
+		{"patch name", "PATCH", "application/json-patch+json", []map[string]any{{"op": "replace", "path": "/name", "value": "n"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(tt.body)
+			require.NoError(t, err)
+			req := httptest.NewRequest(tt.method, "/threat_models/"+tmID, bytes.NewReader(body))
+			req.Header.Set("Content-Type", tt.contentType)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+			got, err := tmStore.loadAuthorization(tmID)
+			require.NoError(t, err)
+			for _, a := range got {
+				assert.NotEqual(t, "wendy2@example.com", authorizationEmail(a))
+			}
+		})
+	}
 }

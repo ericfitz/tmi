@@ -14,6 +14,7 @@ import (
 	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -843,6 +844,10 @@ func (s *GormSurveyResponseStore) loadAuthorization(ctx context.Context, respons
 			auth.PrincipalType = AuthorizationPrincipalTypeUser
 			auth.Provider = string(entry.User.Provider)
 			auth.ProviderId = principalProviderID(entry.User)
+			if entry.User.Email != "" {
+				email := openapi_types.Email(entry.User.Email)
+				auth.Email = &email
+			}
 		} else if entry.SubjectType == "group" && entry.Group != nil {
 			auth.PrincipalType = AuthorizationPrincipalTypeGroup
 			auth.Provider = string(entry.Group.Provider)

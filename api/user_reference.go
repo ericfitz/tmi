@@ -28,8 +28,7 @@ func isEmailAddress(s string) bool {
 }
 
 // findUserByReference resolves a client-supplied user reference (provider,
-// provider_id, email) to a user, or returns ErrUserNotFound. An empty provider
-// matches any provider.
+// provider_id, email) to a user of that provider, or returns ErrUserNotFound.
 //
 // A provider_id that is an email address names the holder of that address. A
 // user whose provider_user_id has the same text but who has another email is
@@ -39,13 +38,9 @@ func isEmailAddress(s string) bool {
 // signed in created such rows.
 func findUserByReference(tx *gorm.DB, provider, providerID, email string) (*models.User, error) {
 	lookup := func(column, value string) (*models.User, error) {
-		conditions := map[string]any{column: value}
-		if provider != "" {
-			conditions["provider"] = provider
-		}
 		var user models.User
 		// ColumnMap: Oracle needs uppercase column names in map conditions.
-		err := tx.Where(ColumnMap(tx.Name(), conditions)).First(&user).Error
+		err := tx.Where(ColumnMap(tx.Name(), map[string]any{"provider": provider, column: value})).First(&user).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
 		}
@@ -64,7 +59,7 @@ func findUserByReference(tx *gorm.DB, provider, providerID, email string) (*mode
 		held := ""
 		if user != nil {
 			held = string(user.Email)
-			if !byEmail || strings.EqualFold(held, providerID) || (email != "" && strings.EqualFold(held, email)) {
+			if !byEmail || (held != "" && (strings.EqualFold(held, providerID) || strings.EqualFold(held, email))) {
 				return user, nil
 			}
 		}

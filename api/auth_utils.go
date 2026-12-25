@@ -141,17 +141,33 @@ func DeduplicateAuthorizationList(authList []Authorization) []Authorization {
 	return result
 }
 
+// ownerAuthorization returns an entry granting the user the owner role. It
+// carries the email because an email-shaped provider_id alone does not identify
+// them (findUserByReference).
+func ownerAuthorization(user User) Authorization {
+	auth := Authorization{
+		PrincipalType: AuthorizationPrincipalTypeUser,
+		Provider:      user.Provider,
+		ProviderId:    user.ProviderId,
+		Role:          RoleOwner,
+	}
+	if user.Email != "" {
+		auth.Email = &user.Email
+	}
+	return auth
+}
+
 // ApplyOwnershipTransferRule applies the business rule that when ownership changes,
 // the original owner should be preserved in the authorization list with owner role
-func ApplyOwnershipTransferRule(authList []Authorization, originalOwner, newOwner string) []Authorization {
-	if originalOwner == newOwner {
+func ApplyOwnershipTransferRule(authList []Authorization, originalOwner, newOwner User) []Authorization {
+	if originalOwner.Provider == newOwner.Provider && originalOwner.ProviderId == newOwner.ProviderId {
 		return authList // No ownership change
 	}
 
 	// Check if the original owner is already in the authorization list
 	originalOwnerFound := false
 	for i := range authList {
-		if authList[i].ProviderId == originalOwner {
+		if authList[i].Provider == originalOwner.Provider && authList[i].ProviderId == originalOwner.ProviderId {
 			// Make sure the original owner has the Owner role
 			authList[i].Role = RoleOwner
 			originalOwnerFound = true
@@ -161,12 +177,7 @@ func ApplyOwnershipTransferRule(authList []Authorization, originalOwner, newOwne
 
 	// If the original owner isn't in the list, add them
 	if !originalOwnerFound {
-		authList = append(authList, Authorization{
-			PrincipalType: AuthorizationPrincipalTypeUser,
-			Provider:      "tmi", // TODO: Need provider context from caller
-			ProviderId:    originalOwner,
-			Role:          RoleOwner,
-		})
+		authList = append(authList, ownerAuthorization(originalOwner))
 	}
 
 	return authList
@@ -188,14 +199,7 @@ func ApplySecurityReviewerRule(authList []Authorization, securityReviewer *User)
 		}
 	}
 
-	authList = append(authList, Authorization{
-		PrincipalType: AuthorizationPrincipalTypeUser,
-		Provider:      securityReviewer.Provider,
-		ProviderId:    securityReviewer.ProviderId,
-		Role:          RoleOwner,
-	})
-
-	return authList
+	return append(authList, ownerAuthorization(*securityReviewer))
 }
 
 // ValidateSecurityReviewerProtection checks that the security reviewer still has owner role

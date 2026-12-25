@@ -3,7 +3,7 @@
 //
 // idx_users_provider_lookup (provider, provider_user_id, #701) does not
 // constrain sparse rows on either engine, so two concurrent email-only
-// sparse inserts (performSparseUserInsert, api/authorization_enrichment.go)
+// sparse inserts (createPendingUser, api/authorization_enrichment.go)
 // can both succeed and leave duplicate USERS rows for the same
 // (provider, email). EnsureSparseUserEmailIndex closes that gap with a
 // unique index restricted to sparse rows (provider_user_id IS NULL) only.

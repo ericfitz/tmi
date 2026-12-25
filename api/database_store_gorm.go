@@ -40,18 +40,7 @@ func (s *GormThreatModelStore) GetDB() *gorm.DB {
 }
 
 // resolveUserIdentifierToUUID resolves a user reference to an internal_uuid.
-// providerID may also be an internal_uuid.
 func (s *GormThreatModelStore) resolveUserIdentifierToUUID(tx *gorm.DB, provider, providerID, email string) (string, error) {
-	if _, err := uuid.Parse(providerID); err == nil {
-		var user models.User
-		err := tx.Where(ColumnMap(tx.Name(), map[string]any{"internal_uuid": providerID})).First(&user).Error
-		if err == nil {
-			return string(user.InternalUUID), nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", dberrors.Classify(err)
-		}
-	}
 	user, err := findUserByReference(tx, provider, providerID, email)
 	if err != nil {
 		return "", err

@@ -68,6 +68,11 @@ func EnrichAuthorizationEntry(ctx context.Context, db *gorm.DB, auth *Authorizat
 			return err
 		}
 		user, err = findUserByReference(tx, auth.Provider, "", email)
+		if errors.Is(err, ErrUserNotFound) {
+			// The insert hit a unique index other than idx_users_sparse_email.
+			logger.Error("Pending user missing after create: provider=%s", auth.Provider)
+			return ServerError("Failed to create user record")
+		}
 	}
 	if err != nil {
 		logger.Error("Failed to look up user for authorization entry: %v", err)
@@ -92,7 +97,8 @@ func EnrichAuthorizationEntry(ctx context.Context, db *gorm.DB, auth *Authorizat
 }
 
 // createPendingUser creates a user known only by provider and email. Their
-// first login binds provider_user_id.
+// first login binds provider_user_id. Call it outside a transaction: PostgreSQL
+// aborts the transaction on a duplicate, so the caller could not read the row.
 func createPendingUser(ctx context.Context, db *gorm.DB, provider, email string) error {
 	logger := slogging.Get()
 	user := models.User{
