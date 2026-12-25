@@ -72,7 +72,7 @@ ENV PKG_CONFIG_PATH=/usr/lib/oracle/23/client64/lib/pkgconfig
 # is unset (so it defaults to `auto`), which means a bootstrap Go older than that
 # floor still works but silently downloads a SECOND toolchain during the build --
 # slower, and it makes the image build depend on reaching go.dev at build time.
-# .github/workflows/deps-bump.yml raises this ARG and the go.mod floor together.
+# Raise this ARG and the go.mod toolchain line together.
 # Use TARGETARCH to download the correct architecture binary
 ARG GO_VERSION=1.27.5
 ARG TARGETARCH
