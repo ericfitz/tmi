@@ -1438,14 +1438,7 @@ func createThreatModelFromResponse(ctx context.Context, response *SurveyResponse
 
 	// Step 5: Build owner and authorization
 	owner := *response.Owner
-	authorizations := []Authorization{
-		{
-			PrincipalType: AuthorizationPrincipalTypeUser,
-			Provider:      owner.Provider,
-			ProviderId:    owner.ProviderId,
-			Role:          RoleOwner,
-		},
-	}
+	authorizations := []Authorization{ownerAuthorization(owner)}
 
 	// Apply security reviewer rule — the promoting triager is the default
 	// security reviewer and so receives the owner role (#1301 C4). The
@@ -1621,7 +1614,7 @@ func (s *Server) CreateThreatModelFromSurveyResponse(c *gin.Context, surveyRespo
 			ThreatModelID: createdTM.Id.String(),
 			ObjectID:      createdTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(ctx, createdTM.Owner.Provider, createdTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(ctx, createdTM.Owner),
 			Data: map[string]any{
 				"name":        createdTM.Name,
 				"description": createdTM.Description,

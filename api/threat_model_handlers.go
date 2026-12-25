@@ -13,7 +13,6 @@ import (
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
 	openapi_types "github.com/oapi-codegen/runtime/types"
-	"gorm.io/gorm"
 )
 
 // ThreatModelHandler provides handlers for threat model operations
@@ -186,19 +185,6 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		return
 	}
 
-	// Create authorizations array with owner as first entry
-	authorizations := []Authorization{
-		{
-			PrincipalType: AuthorizationPrincipalTypeUser,
-			Provider:      userIdp,
-			ProviderId:    user.ProviderID, // Use OAuth provider ID from JWT "sub" claim
-			Role:          RoleOwner,
-		},
-	}
-
-	// Add any additional authorization subjects from the request
-	authorizations = append(authorizations, request.Authorization...)
-
 	// Create User object for owner and created_by
 	userObj := User{
 		PrincipalType: UserPrincipalTypeUser,
@@ -207,6 +193,10 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 		DisplayName:   userDisplayName,
 		Email:         openapi_types.Email(user.Email),
 	}
+
+	// Create authorizations array with owner as first entry, then any
+	// additional authorization subjects from the request
+	authorizations := append([]Authorization{ownerAuthorization(userObj)}, request.Authorization...)
 
 	// Sanitize text fields (defense-in-depth)
 	request.Name = SanitizePlainText(request.Name)
@@ -361,7 +351,7 @@ func (h *ThreatModelHandler) CreateThreatModel(c *gin.Context) {
 			ThreatModelID: createdTM.Id.String(),
 			ObjectID:      createdTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), createdTM.Owner.Provider, createdTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), createdTM.Owner),
 			Data: map[string]any{
 				"name":        createdTM.Name,
 				"description": createdTM.Description,
@@ -550,6 +540,10 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 			HandleRequestError(c, ForbiddenError("Only the owner can change ownership or authorization"))
 			return
 		}
+	} else {
+		// Save the stored entries, not the caller's copies: authorizationEqual
+		// ignores email, which can decide whom an entry names (#1375).
+		updatedTM.Authorization = tm.Authorization
 	}
 
 	// Validate authorization changes if present
@@ -619,7 +613,7 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 			ThreatModelID: updatedTM.Id.String(),
 			ObjectID:      updatedTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), updatedTM.Owner.Provider, updatedTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), updatedTM.Owner),
 			Data: map[string]any{
 				"name":        updatedTM.Name,
 				"description": updatedTM.Description,
@@ -729,43 +723,13 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 	// will handle it gracefully by updating the role to the latest value.
 	// This allows API callers to modify user roles incrementally without error.
 
-	// Get database connection for enrichment
-	var db *gorm.DB
-	if dbStore, ok := ThreatModelStore.(*GormThreatModelStore); ok {
-		db = dbStore.GetDB()
-	} else {
-		// Fallback for test environments without database
-		slogging.Get().WithContext(c).Warn("ThreatModelStore is not a database store, skipping enrichment")
+	// Phase 3.6: Resolve and deduplicate the entries, unless the ACL is unchanged
+	acl, err := resolvePatchedAuthorization(c, derefAuthSlice(existingTM.Authorization), derefAuthSlice(modifiedTM.Authorization))
+	if err != nil {
+		HandleRequestError(c, err)
+		return
 	}
-
-	// Enrich authorization entries if database is available
-	if db != nil {
-		authList := derefAuthSlice(modifiedTM.Authorization)
-		slogging.Get().WithContext(c).Debug("[HANDLER] Enriching %d authorization entries before save", len(authList))
-		for i, auth := range authList {
-			slogging.Get().WithContext(c).Debug("[HANDLER]   Before enrich %d: type=%s, provider=%s, provider_id=%s, role=%s",
-				i, auth.PrincipalType, auth.Provider, auth.ProviderId, auth.Role)
-		}
-		if err := EnrichAuthorizationList(c.Request.Context(), db, authList); err != nil {
-			HandleRequestError(c, err)
-			return
-		}
-		for i, auth := range authList {
-			slogging.Get().WithContext(c).Debug("[HANDLER]   After enrich %d: type=%s, provider=%s, provider_id=%s, role=%s",
-				i, auth.PrincipalType, auth.Provider, auth.ProviderId, auth.Role)
-		}
-		modifiedTM.Authorization = &authList
-	}
-
-	// Phase 3.6: Deduplicate authorization entries
-	// For in-memory storage: This ensures that patching the same user multiple times
-	// results in a single entry with the latest role (mimics database ON CONFLICT behavior).
-	// For database storage: This is a no-op since the database handles it, but it
-	// provides consistent behavior and cleaner response data.
-	{
-		deduped := DeduplicateAuthorizationList(derefAuthSlice(modifiedTM.Authorization))
-		modifiedTM.Authorization = &deduped
-	}
+	modifiedTM.Authorization = &acl
 
 	// Phase 4: Preserve critical fields and validate authorization
 	modifiedTM = h.preserveThreatModelCriticalFields(modifiedTM, existingTM)
@@ -869,7 +833,7 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 			ThreatModelID: modifiedTM.Id.String(),
 			ObjectID:      modifiedTM.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), modifiedTM.Owner.Provider, modifiedTM.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), modifiedTM.Owner),
 			Data: map[string]any{
 				"name":        modifiedTM.Name,
 				"description": modifiedTM.Description,
@@ -879,6 +843,29 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, modifiedTM)
+}
+
+// resolvePatchedAuthorization returns the ACL a PATCH should save. An unchanged
+// ACL keeps the stored entries: enriching or deduplicating them could rename or
+// drop one, and a writer's patch would then look like an authorization change
+// (#1375). A changed one is enriched, then deduplicated so that patching the
+// same user several times leaves one entry with the latest role.
+func resolvePatchedAuthorization(c *gin.Context, stored, patched []Authorization) ([]Authorization, error) {
+	if authorizationEqual(stored, patched) {
+		return slices.Clone(stored), nil
+	}
+	logger := slogging.Get().WithContext(c)
+	dbStore, ok := ThreatModelStore.(*GormThreatModelStore)
+	if !ok {
+		// Test environments without a database
+		logger.Warn("ThreatModelStore is not a database store, skipping enrichment")
+		return DeduplicateAuthorizationList(patched), nil
+	}
+	logger.Debug("[HANDLER] Enriching %d authorization entries before save", len(patched))
+	if err := EnrichAuthorizationList(c.Request.Context(), dbStore.GetDB(), patched); err != nil {
+		return nil, err
+	}
+	return DeduplicateAuthorizationList(patched), nil
 }
 
 // DeleteThreatModel deletes a threat model
@@ -951,7 +938,7 @@ func (h *ThreatModelHandler) DeleteThreatModel(c *gin.Context) {
 			ThreatModelID: tm.Id.String(),
 			ObjectID:      tm.Id.String(),
 			ObjectType:    "threat_model",
-			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), tm.Owner.Provider, tm.Owner.ProviderId),
+			OwnerID:       GetOwnerInternalUUID(c.Request.Context(), tm.Owner),
 			Data: map[string]any{
 				"name": tm.Name,
 			},
@@ -1282,7 +1269,7 @@ func (h *ThreatModelHandler) applyThreatModelBusinessRules(modifiedTM *ThreatMod
 
 	// Rule 1: If owner is changing, add original owner to authorization with owner role
 	if ownerChanging {
-		transferred := ApplyOwnershipTransferRule(derefAuthSlice(modifiedTM.Authorization), existingTM.Owner.ProviderId, modifiedTM.Owner.ProviderId)
+		transferred := ApplyOwnershipTransferRule(derefAuthSlice(modifiedTM.Authorization), existingTM.Owner, modifiedTM.Owner)
 		modifiedTM.Authorization = &transferred
 	}
 

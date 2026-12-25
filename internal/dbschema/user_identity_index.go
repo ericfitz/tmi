@@ -320,7 +320,7 @@ func userProviderLookupDDL(dialect, usersTable string) (drop, createUnique, rest
 		// keys (#760). Oracle omits a b-tree entry only when EVERY key column
 		// is NULL; with PROVIDER non-NULL a sparse row IS indexed, so two
 		// email-only users under one provider -- the normal output of
-		// performSparseUserInsert -- collided with ORA-00001 and 500ed. On PG
+		// createPendingUser -- collided with ORA-00001 and 500ed. On PG
 		// (NULLS DISTINCT) they never collide. Wrapping PROVIDER in a CASE
 		// that yields NULL for sparse rows makes the whole key NULL for them,
 		// so Oracle skips the row entirely and the two engines agree. #720's
@@ -329,7 +329,7 @@ func userProviderLookupDDL(dialect, usersTable string) (drop, createUnique, rest
 		// PROVIDER_USER_ID leads deliberately. Key order is irrelevant to
 		// uniqueness and to the all-NULL exclusion, but a bare leading column
 		// keeps the hot auth lookup (provider = ? AND provider_user_id = ?,
-		// api/authorization_enrichment.go) on an INDEX RANGE SCAN with a
+		// api/user_reference.go) on an INDEX RANGE SCAN with a
 		// near-unique access predicate; leading with the CASE expression
 		// would leave the CBO no usable access path but idx_users_provider,
 		// a range scan over every user of that provider (oracle-db-admin

@@ -218,8 +218,10 @@ func SetGlobalAuthServiceForEvents(authService AuthService) {
 }
 
 // GetOwnerInternalUUID looks up the owner's internal UUID from provider and provider_id
-// Returns the provider_id if lookup fails (fallback for tests/in-memory mode)
-func GetOwnerInternalUUID(ctx context.Context, provider, providerID string) string {
+// Returns the provider_id if lookup fails (fallback for tests/in-memory mode), and
+// empty if the account found is not the owner's.
+func GetOwnerInternalUUID(ctx context.Context, owner User) string {
+	provider, providerID := owner.Provider, owner.ProviderId
 	if GlobalAuthServiceForEvents == nil {
 		slogging.Get().Warn("GlobalAuthServiceForEvents not set - using provider_id as fallback")
 		return providerID
@@ -241,10 +243,19 @@ func GetOwnerInternalUUID(ctx context.Context, provider, providerID string) stri
 	// Look up user by provider and provider_id
 	user, err := authService.GetUserByProviderID(ctx, provider, providerID)
 	if err != nil {
+		if ResolvedUserFromUser(owner).IDIsEmail {
+			return "" // not signed in yet; keep their email out of the event
+		}
 		slogging.Get().Warn("Failed to lookup user by provider=%s, provider_id=%s: %v - using provider_id as fallback", provider, providerID, err)
 		return providerID
 	}
 
+	// An owner who has not signed in is identified by email; the account whose
+	// provider_user_id has that text may be someone else's (#1375).
+	found := ResolvedUser{Provider: user.Provider, ProviderID: user.ProviderUserID, Email: user.Email}
+	if !SamePrincipal(found, ResolvedUserFromUser(owner)) {
+		return ""
+	}
 	return user.InternalUUID
 }
 
@@ -259,5 +270,5 @@ func threatModelOwnerInternalUUID(ctx context.Context, threatModelID string) str
 	if err != nil {
 		return ""
 	}
-	return GetOwnerInternalUUID(ctx, tm.Owner.Provider, tm.Owner.ProviderId)
+	return GetOwnerInternalUUID(ctx, tm.Owner)
 }

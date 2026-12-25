@@ -145,7 +145,7 @@ func TestResolveUserIdentifierToUUID_DBErrorIsNotUserNotFound(t *testing.T) {
 	}))
 	t.Cleanup(func() { _ = db.Callback().Query().Remove("test:fail_user_query") })
 
-	_, err := store.resolveUserIdentifierToUUID(db, "someone")
+	_, err := store.resolveUserIdentifierToUUID(db, "tmi", "someone", "")
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrUserNotFound)
 

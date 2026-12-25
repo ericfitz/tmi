@@ -378,7 +378,7 @@ func TestUserProviderLookupUniqueOracleIntegration(t *testing.T) {
 	// sparse rows sharing a provider are two different people who have not
 	// logged in yet, and PostgreSQL has always allowed them; a plain unique
 	// index on Oracle rejected the second with ORA-00001, which
-	// performSparseUserInsert then turned into an HTTP 500 for every
+	// createPendingUser then turned into an HTTP 500 for every
 	// email-only user after the first.
 	//
 	// Distinct emails, because #720's idx_users_sparse_email legitimately

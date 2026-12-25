@@ -14,6 +14,7 @@ import (
 	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -691,13 +692,14 @@ func (s *GormSurveyResponseStore) UpdateAuthorization(ctx context.Context, id uu
 
 			switch auth.PrincipalType {
 			case AuthorizationPrincipalTypeUser:
-				userUUID, err := s.resolveUserToUUID(tx, auth.ProviderId, auth.Provider)
+				user, err := findUserByReference(tx, auth.Provider, auth.ProviderId, authorizationEmail(auth))
 				if err != nil {
 					if errors.Is(err, ErrUserNotFound) {
 						return fmt.Errorf("authorization subject: %w", ErrInvalidAuthorizationSubject)
 					}
 					return err
 				}
+				userUUID := string(user.InternalUUID)
 				access.UserInternalUUID = models.NewNullableDBVarchar(&userUUID)
 			case AuthorizationPrincipalTypeGroup:
 				groupUUID, err := resolveGroupUUID(tx, auth.ProviderId, &auth.Provider)
@@ -841,8 +843,10 @@ func (s *GormSurveyResponseStore) loadAuthorization(ctx context.Context, respons
 		if entry.SubjectType == "user" && entry.User != nil {
 			auth.PrincipalType = AuthorizationPrincipalTypeUser
 			auth.Provider = string(entry.User.Provider)
-			if entry.User.ProviderUserID.Valid {
-				auth.ProviderId = entry.User.ProviderUserID.String
+			auth.ProviderId = principalProviderID(entry.User)
+			if entry.User.Email != "" {
+				email := openapi_types.Email(entry.User.Email)
+				auth.Email = &email
 			}
 		} else if entry.SubjectType == "group" && entry.Group != nil {
 			auth.PrincipalType = AuthorizationPrincipalTypeGroup
@@ -854,19 +858,6 @@ func (s *GormSurveyResponseStore) loadAuthorization(ctx context.Context, respons
 	}
 
 	return authorization, nil
-}
-
-// resolveUserToUUID resolves a user identifier to internal UUID
-func (s *GormSurveyResponseStore) resolveUserToUUID(tx *gorm.DB, providerUserID, provider string) (string, error) {
-	var user models.User
-	result := tx.Where("provider = ? AND provider_user_id = ?", provider, providerUserID).First(&user)
-	if result.Error != nil {
-		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			return "", fmt.Errorf("%s@%s: %w", providerUserID, provider, ErrUserNotFound)
-		}
-		return "", dberrors.Classify(result.Error)
-	}
-	return string(user.InternalUUID), nil
 }
 
 // apiToModel converts an API SurveyResponse to a database model

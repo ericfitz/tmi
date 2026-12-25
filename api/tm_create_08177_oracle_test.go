@@ -66,12 +66,12 @@ func TestThreatModelCreateFalse08177OracleIntegration(t *testing.T) {
 		_ = db.Exec("DELETE FROM USERS WHERE INTERNAL_UUID = ?", userID).Error
 	})
 
-	owner := User{ProviderId: userID, Provider: "tmi"}
+	owner := User{ProviderId: pid, Provider: "tmi"}
 	const creates = 60
 	failures := 0
 	start := time.Now()
 	for i := 0; i < creates; i++ {
-		auth := []Authorization{{PrincipalType: AuthorizationPrincipalTypeUser, Provider: "tmi", ProviderId: userID, Role: AuthorizationRoleOwner}}
+		auth := []Authorization{{PrincipalType: AuthorizationPrincipalTypeUser, Provider: "tmi", ProviderId: pid, Role: AuthorizationRoleOwner}}
 		_, err := store.Create(context.Background(), ThreatModel{Name: "repro903", Owner: owner, CreatedBy: &owner, Authorization: &auth},
 			func(tm ThreatModel, id string) ThreatModel { ids = append(ids, id); return tm })
 		if err != nil {

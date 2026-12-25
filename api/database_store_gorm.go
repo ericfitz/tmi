@@ -39,45 +39,13 @@ func (s *GormThreatModelStore) GetDB() *gorm.DB {
 	return s.db
 }
 
-// resolveUserIdentifierToUUID attempts to resolve a user identifier to an internal_uuid using GORM
-func (s *GormThreatModelStore) resolveUserIdentifierToUUID(tx *gorm.DB, identifier string) (string, error) {
-	var user models.User
-
-	// Use map-based queries keyed via ColumnMap so the column identifiers are
-	// emitted in the correct case for the active dialect. GORM emits map keys
-	// verbatim (it does not run them through the NamingStrategy the way it does
-	// struct queries), so a bare lowercase key produces a quoted-lowercase
-	// identifier that fails to match the uppercase column the Oracle driver
-	// creates. ColumnMap uppercases on Oracle and is a passthrough elsewhere.
-	dialect := tx.Name()
-	// lookup returns (uuid, found, err); only gorm.ErrRecordNotFound counts as
-	// "not found". Any other DB error is classified so a transient fault is
-	// retried or reported as 503/500 rather than mistaken for a missing user.
-	lookup := func(column string) (string, bool, error) {
-		result := tx.Where(ColumnMap(dialect, map[string]any{column: identifier})).First(&user)
-		if result.Error == nil {
-			return string(user.InternalUUID), true, nil
-		}
-		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			return "", false, nil
-		}
-		return "", false, dberrors.Classify(result.Error)
+// resolveUserIdentifierToUUID resolves a user reference to an internal_uuid.
+func (s *GormThreatModelStore) resolveUserIdentifierToUUID(tx *gorm.DB, provider, providerID, email string) (string, error) {
+	user, err := findUserByReference(tx, provider, providerID, email)
+	if err != nil {
+		return "", err
 	}
-
-	// Step 1: Check if it's already a valid internal_uuid
-	if _, err := uuid.Parse(identifier); err == nil {
-		if id, found, err := lookup("internal_uuid"); err != nil || found {
-			return id, err
-		}
-	}
-	// Step 2: Try as provider_user_id; Step 3: Try as email
-	for _, column := range []string{"provider_user_id", "email"} {
-		if id, found, err := lookup(column); err != nil || found {
-			return id, err
-		}
-	}
-
-	return "", ErrUserNotFound
+	return string(user.InternalUUID), nil
 }
 
 // wrapUserReferenceError turns an unresolved client-supplied user reference
@@ -277,7 +245,7 @@ func (s *GormThreatModelStore) getAuthorizationInternal(id string, includeDelete
 	owner := User{
 		PrincipalType: UserPrincipalTypeUser,
 		Provider:      string(tm.Owner.Provider),
-		ProviderId:    strFromPtr(tm.Owner.ProviderUserID.Ptr()),
+		ProviderId:    principalProviderID(&tm.Owner),
 		DisplayName:   string(tm.Owner.Name),
 		Email:         openapi_types.Email(tm.Owner.Email),
 	}
@@ -298,7 +266,7 @@ func (s *GormThreatModelStore) convertToAPIModel(tm *models.ThreatModel) (Threat
 	owner := User{
 		PrincipalType: UserPrincipalTypeUser,
 		Provider:      string(tm.Owner.Provider),
-		ProviderId:    strFromPtr(tm.Owner.ProviderUserID.Ptr()),
+		ProviderId:    principalProviderID(&tm.Owner),
 		DisplayName:   string(tm.Owner.Name),
 		Email:         openapi_types.Email(tm.Owner.Email),
 	}
@@ -309,7 +277,7 @@ func (s *GormThreatModelStore) convertToAPIModel(tm *models.ThreatModel) (Threat
 		createdBy = &User{
 			PrincipalType: UserPrincipalTypeUser,
 			Provider:      string(tm.CreatedBy.Provider),
-			ProviderId:    strFromPtr(tm.CreatedBy.ProviderUserID.Ptr()),
+			ProviderId:    principalProviderID(&tm.CreatedBy),
 			DisplayName:   string(tm.CreatedBy.Name),
 			Email:         openapi_types.Email(tm.CreatedBy.Email),
 		}
@@ -321,7 +289,7 @@ func (s *GormThreatModelStore) convertToAPIModel(tm *models.ThreatModel) (Threat
 		securityReviewer = &User{
 			PrincipalType: UserPrincipalTypeUser,
 			Provider:      string(tm.SecurityReviewer.Provider),
-			ProviderId:    strFromPtr(tm.SecurityReviewer.ProviderUserID.Ptr()),
+			ProviderId:    principalProviderID(tm.SecurityReviewer),
 			DisplayName:   string(tm.SecurityReviewer.Name),
 			Email:         openapi_types.Email(tm.SecurityReviewer.Email),
 		}
@@ -403,7 +371,7 @@ func (s *GormThreatModelStore) convertToListItem(tm *models.ThreatModel) TMListI
 	owner := User{
 		PrincipalType: UserPrincipalTypeUser,
 		Provider:      string(tm.Owner.Provider),
-		ProviderId:    strFromPtr(tm.Owner.ProviderUserID.Ptr()),
+		ProviderId:    principalProviderID(&tm.Owner),
 		DisplayName:   string(tm.Owner.Name),
 		Email:         openapi_types.Email(tm.Owner.Email),
 	}
@@ -413,7 +381,7 @@ func (s *GormThreatModelStore) convertToListItem(tm *models.ThreatModel) TMListI
 		createdBy = User{
 			PrincipalType: UserPrincipalTypeUser,
 			Provider:      string(tm.CreatedBy.Provider),
-			ProviderId:    strFromPtr(tm.CreatedBy.ProviderUserID.Ptr()),
+			ProviderId:    principalProviderID(&tm.CreatedBy),
 			DisplayName:   string(tm.CreatedBy.Name),
 			Email:         openapi_types.Email(tm.CreatedBy.Email),
 		}
@@ -424,7 +392,7 @@ func (s *GormThreatModelStore) convertToListItem(tm *models.ThreatModel) TMListI
 		securityReviewer = &User{
 			PrincipalType: UserPrincipalTypeUser,
 			Provider:      string(tm.SecurityReviewer.Provider),
-			ProviderId:    strFromPtr(tm.SecurityReviewer.ProviderUserID.Ptr()),
+			ProviderId:    principalProviderID(tm.SecurityReviewer),
 			DisplayName:   string(tm.SecurityReviewer.Name),
 			Email:         openapi_types.Email(tm.SecurityReviewer.Email),
 		}
@@ -557,7 +525,7 @@ func (s *GormThreatModelStore) ListWithCounts(offset, limit int, filter func(Thr
 		ownerMap[string(tm.ID)] = User{
 			PrincipalType: UserPrincipalTypeUser,
 			Provider:      string(tm.Owner.Provider),
-			ProviderId:    strFromPtr(tm.Owner.ProviderUserID.Ptr()),
+			ProviderId:    principalProviderID(&tm.Owner),
 			DisplayName:   string(tm.Owner.Name),
 			Email:         openapi_types.Email(tm.Owner.Email),
 		}
@@ -768,7 +736,7 @@ func (s *GormThreatModelStore) batchLoadAuthorizationLightweight(ids []string, o
 				awo.Authorization = append(awo.Authorization, Authorization{
 					PrincipalType: AuthorizationPrincipalTypeUser,
 					Provider:      string(user.Provider),
-					ProviderId:    strFromPtr(user.ProviderUserID.Ptr()),
+					ProviderId:    principalProviderID(&user),
 					DisplayName:   &userName,
 					Email:         &userEmail,
 					Role:          role,
@@ -810,13 +778,13 @@ func (s *GormThreatModelStore) Create(ctx context.Context, item ThreatModel, idS
 	// as the wrapper requires.
 	createTx := func(tx *gorm.DB) error {
 		// Resolve owner identifier to internal_uuid
-		ownerUUID, err := s.resolveUserIdentifierToUUID(tx, item.Owner.ProviderId)
+		ownerUUID, err := s.resolveUserIdentifierToUUID(tx, item.Owner.Provider, item.Owner.ProviderId, string(item.Owner.Email))
 		if err != nil {
 			return wrapUserReferenceError("owner", err)
 		}
 
 		// Resolve created_by identifier to internal_uuid
-		createdByUUID, err := s.resolveUserIdentifierToUUID(tx, item.CreatedBy.ProviderId)
+		createdByUUID, err := s.resolveUserIdentifierToUUID(tx, item.CreatedBy.Provider, item.CreatedBy.ProviderId, string(item.CreatedBy.Email))
 		if err != nil {
 			return wrapUserReferenceError("created_by", err)
 		}
@@ -824,7 +792,7 @@ func (s *GormThreatModelStore) Create(ctx context.Context, item ThreatModel, idS
 		// Resolve security_reviewer identifier to internal_uuid (if provided)
 		var securityReviewerUUID *string
 		if item.SecurityReviewer != nil && item.SecurityReviewer.ProviderId != "" {
-			srUUID, err := s.resolveUserIdentifierToUUID(tx, item.SecurityReviewer.ProviderId)
+			srUUID, err := s.resolveUserIdentifierToUUID(tx, item.SecurityReviewer.Provider, item.SecurityReviewer.ProviderId, string(item.SecurityReviewer.Email))
 			if err != nil {
 				return wrapUserReferenceError("security_reviewer", err)
 			}
@@ -1018,7 +986,7 @@ func (s *GormThreatModelStore) update(ctx context.Context, id string, item Threa
 		}
 
 		// Resolve owner identifier to internal_uuid
-		ownerUUID, err := s.resolveUserIdentifierToUUID(tx, item.Owner.ProviderId)
+		ownerUUID, err := s.resolveUserIdentifierToUUID(tx, item.Owner.Provider, item.Owner.ProviderId, string(item.Owner.Email))
 		if err != nil {
 			return wrapUserReferenceError("owner", err)
 		}
@@ -1026,7 +994,7 @@ func (s *GormThreatModelStore) update(ctx context.Context, id string, item Threa
 		// Resolve created_by identifier to internal_uuid
 		var createdByUUID string
 		if item.CreatedBy != nil {
-			createdByUUID, err = s.resolveUserIdentifierToUUID(tx, item.CreatedBy.ProviderId)
+			createdByUUID, err = s.resolveUserIdentifierToUUID(tx, item.CreatedBy.Provider, item.CreatedBy.ProviderId, string(item.CreatedBy.Email))
 			if err != nil {
 				return wrapUserReferenceError("created_by", err)
 			}
@@ -1037,7 +1005,7 @@ func (s *GormThreatModelStore) update(ctx context.Context, id string, item Threa
 		// Resolve security_reviewer identifier to internal_uuid (if provided)
 		var securityReviewerUUID *string
 		if item.SecurityReviewer != nil && item.SecurityReviewer.ProviderId != "" {
-			srUUID, err := s.resolveUserIdentifierToUUID(tx, item.SecurityReviewer.ProviderId)
+			srUUID, err := s.resolveUserIdentifierToUUID(tx, item.SecurityReviewer.Provider, item.SecurityReviewer.ProviderId, string(item.SecurityReviewer.Email))
 			if err != nil {
 				return wrapUserReferenceError("security_reviewer", err)
 			}
@@ -1201,7 +1169,7 @@ func (s *GormThreatModelStore) loadAuthorization(threatModelID string) ([]Author
 				auth := Authorization{
 					PrincipalType: AuthorizationPrincipalTypeUser,
 					Provider:      string(user.Provider),
-					ProviderId:    strFromPtr(user.ProviderUserID.Ptr()),
+					ProviderId:    principalProviderID(&user),
 					Role:          role,
 				}
 				// Only set email and display_name if non-empty to avoid
@@ -1457,12 +1425,7 @@ func (s *GormThreatModelStore) saveAuthorizationTx(tx *gorm.DB, threatModelID st
 
 		switch subjectTypeStr {
 		case string(AddGroupMemberRequestSubjectTypeUser):
-			identifier := auth.ProviderId
-			if identifier == "" && auth.Email != nil {
-				identifier = string(*auth.Email)
-			}
-
-			resolvedUUID, err := s.resolveUserIdentifierToUUID(tx, identifier)
+			resolvedUUID, err := s.resolveUserIdentifierToUUID(tx, auth.Provider, auth.ProviderId, authorizationEmail(auth))
 			if err != nil {
 				if errors.Is(err, ErrUserNotFound) {
 					// Never write an unresolved identifier into user_internal_uuid:
