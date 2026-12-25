@@ -243,6 +243,9 @@ func GetOwnerInternalUUID(ctx context.Context, owner User) string {
 	// Look up user by provider and provider_id
 	user, err := authService.GetUserByProviderID(ctx, provider, providerID)
 	if err != nil {
+		if ResolvedUserFromUser(owner).IDIsEmail {
+			return "" // not signed in yet; keep their email out of the event
+		}
 		slogging.Get().Warn("Failed to lookup user by provider=%s, provider_id=%s: %v - using provider_id as fallback", provider, providerID, err)
 		return providerID
 	}

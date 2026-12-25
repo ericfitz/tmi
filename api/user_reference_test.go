@@ -27,7 +27,7 @@ func addUser(t *testing.T, db *gorm.DB, provider, providerUserID, email string) 
 		InternalUUID: models.DBVarchar(id.String()),
 		Provider:     models.DBVarchar(provider),
 		Email:        models.DBVarchar(email),
-		Name:         models.DBVarchar(email),
+		Name:         "Test User",
 	}
 	if providerUserID != "" {
 		u.ProviderUserID = models.NewNullableDBVarchar(&providerUserID)
@@ -227,36 +227,39 @@ func TestWriterUpdate_KeepsStoredGrants(t *testing.T) {
 	r.PATCH("/threat_models/:threat_model_id", h.PatchThreatModel)
 	r.PUT("/threat_models/:threat_model_id", h.UpdateThreatModel)
 
-	redirected, err := tmStore.loadAuthorization(tmID)
-	require.NoError(t, err)
-	for i := range redirected {
-		redirected[i].DisplayName = nil
-		if redirected[i].ProviderId == "bob@example.com" {
+	send := func(method, contentType string, body any) (*httptest.ResponseRecorder, []Authorization) {
+		t.Helper()
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, "/threat_models/"+tmID, bytes.NewReader(data))
+		req.Header.Set("Content-Type", contentType)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		stored, err := tmStore.loadAuthorization(tmID)
+		require.NoError(t, err)
+		return w, stored
+	}
+
+	w, stored := send("PATCH", "application/json-patch+json", []map[string]any{{"op": "replace", "path": "/name", "value": "n"}})
+	assert.Len(t, stored, 3)
+	var patched ThreatModel
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &patched))
+	for _, a := range derefAuthSlice(patched.Authorization) {
+		assert.NotNil(t, a.DisplayName, "display_name of %s", a.ProviderId)
+	}
+
+	edited := stored
+	for i := range edited {
+		edited[i].DisplayName = nil
+		if edited[i].ProviderId == "bob@example.com" {
 			e := openapi_types.Email("wendy2@example.com")
-			redirected[i].Email = &e
+			edited[i].Email = &e
 		}
 	}
-	for _, tt := range []struct {
-		name, method, contentType string
-		body                      any
-	}{
-		{"put email", "PUT", "application/json", map[string]any{"name": "n", "threat_model_framework": "STRIDE", "authorization": redirected}},
-		{"patch name", "PATCH", "application/json-patch+json", []map[string]any{{"op": "replace", "path": "/name", "value": "n"}}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			body, err := json.Marshal(tt.body)
-			require.NoError(t, err)
-			req := httptest.NewRequest(tt.method, "/threat_models/"+tmID, bytes.NewReader(body))
-			req.Header.Set("Content-Type", tt.contentType)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, req)
-			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-
-			got, err := tmStore.loadAuthorization(tmID)
-			require.NoError(t, err)
-			for _, a := range got {
-				assert.NotEqual(t, "wendy2@example.com", authorizationEmail(a))
-			}
-		})
+	_, stored = send("PUT", "application/json", map[string]any{"name": "n", "threat_model_framework": "STRIDE", "authorization": edited})
+	assert.Len(t, stored, 3)
+	for _, a := range stored {
+		assert.NotEqual(t, "wendy2@example.com", authorizationEmail(a))
 	}
 }

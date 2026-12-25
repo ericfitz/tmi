@@ -13,7 +13,6 @@ import (
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
 	openapi_types "github.com/oapi-codegen/runtime/types"
-	"gorm.io/gorm"
 )
 
 // ThreatModelHandler provides handlers for threat model operations
@@ -724,45 +723,13 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 	// will handle it gracefully by updating the role to the latest value.
 	// This allows API callers to modify user roles incrementally without error.
 
-	// Get database connection for enrichment
-	var db *gorm.DB
-	if dbStore, ok := ThreatModelStore.(*GormThreatModelStore); ok {
-		db = dbStore.GetDB()
-	} else {
-		// Fallback for test environments without database
-		slogging.Get().WithContext(c).Warn("ThreatModelStore is not a database store, skipping enrichment")
+	// Phase 3.6: Resolve and deduplicate the entries, unless the ACL is unchanged
+	acl, err := resolvePatchedAuthorization(c, derefAuthSlice(existingTM.Authorization), derefAuthSlice(modifiedTM.Authorization))
+	if err != nil {
+		HandleRequestError(c, err)
+		return
 	}
-
-	// Enrich authorization entries if database is available. An unchanged ACL is
-	// left alone: enriching it could rename a stored entry, and a writer's patch
-	// would then look like an authorization change (#1375).
-	if db != nil && !authorizationEqual(derefAuthSlice(existingTM.Authorization), derefAuthSlice(modifiedTM.Authorization)) {
-		authList := derefAuthSlice(modifiedTM.Authorization)
-		slogging.Get().WithContext(c).Debug("[HANDLER] Enriching %d authorization entries before save", len(authList))
-		for i, auth := range authList {
-			slogging.Get().WithContext(c).Debug("[HANDLER]   Before enrich %d: type=%s, provider=%s, provider_id=%s, role=%s",
-				i, auth.PrincipalType, auth.Provider, auth.ProviderId, auth.Role)
-		}
-		if err := EnrichAuthorizationList(c.Request.Context(), db, authList); err != nil {
-			HandleRequestError(c, err)
-			return
-		}
-		for i, auth := range authList {
-			slogging.Get().WithContext(c).Debug("[HANDLER]   After enrich %d: type=%s, provider=%s, provider_id=%s, role=%s",
-				i, auth.PrincipalType, auth.Provider, auth.ProviderId, auth.Role)
-		}
-		modifiedTM.Authorization = &authList
-	}
-
-	// Phase 3.6: Deduplicate authorization entries
-	// For in-memory storage: This ensures that patching the same user multiple times
-	// results in a single entry with the latest role (mimics database ON CONFLICT behavior).
-	// For database storage: This is a no-op since the database handles it, but it
-	// provides consistent behavior and cleaner response data.
-	{
-		deduped := DeduplicateAuthorizationList(derefAuthSlice(modifiedTM.Authorization))
-		modifiedTM.Authorization = &deduped
-	}
+	modifiedTM.Authorization = &acl
 
 	// Phase 4: Preserve critical fields and validate authorization
 	modifiedTM = h.preserveThreatModelCriticalFields(modifiedTM, existingTM)
@@ -876,6 +843,29 @@ func (h *ThreatModelHandler) PatchThreatModel(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, modifiedTM)
+}
+
+// resolvePatchedAuthorization returns the ACL a PATCH should save. An unchanged
+// ACL keeps the stored entries: enriching or deduplicating them could rename or
+// drop one, and a writer's patch would then look like an authorization change
+// (#1375). A changed one is enriched, then deduplicated so that patching the
+// same user several times leaves one entry with the latest role.
+func resolvePatchedAuthorization(c *gin.Context, stored, patched []Authorization) ([]Authorization, error) {
+	if authorizationEqual(stored, patched) {
+		return slices.Clone(stored), nil
+	}
+	logger := slogging.Get().WithContext(c)
+	dbStore, ok := ThreatModelStore.(*GormThreatModelStore)
+	if !ok {
+		// Test environments without a database
+		logger.Warn("ThreatModelStore is not a database store, skipping enrichment")
+		return DeduplicateAuthorizationList(patched), nil
+	}
+	logger.Debug("[HANDLER] Enriching %d authorization entries before save", len(patched))
+	if err := EnrichAuthorizationList(c.Request.Context(), dbStore.GetDB(), patched); err != nil {
+		return nil, err
+	}
+	return DeduplicateAuthorizationList(patched), nil
 }
 
 // DeleteThreatModel deletes a threat model
