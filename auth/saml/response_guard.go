@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/beevik/etree"
+	"github.com/crewjam/saml"
 	"github.com/crewjam/saml/xmlenc"
 
 	"github.com/ericfitz/tmi/internal/slogging"
@@ -153,6 +154,10 @@ func precheckAssertion(assertionEl *etree.Element) error {
 			}
 		case "Conditions":
 			conditions++
+		case "AttributeStatement":
+			if err := precheckAttributeStatement(c); err != nil {
+				return err
+			}
 		}
 	}
 	if issuers == 0 {
@@ -168,6 +173,30 @@ func precheckAssertion(assertionEl *etree.Element) error {
 	return nil
 }
 
+// precheckAttributeStatement rejects attribute elements outside the SAML
+// assertion namespace, so none can feed user attributes if the library matches
+// them by local name (#1139). It does not look inside AttributeValue, whose
+// content may legitimately be in any namespace.
+func precheckAttributeStatement(statementEl *etree.Element) error {
+	if statementEl.NamespaceURI() != samlAssertionNS {
+		return errors.New("attribute statement outside the SAML assertion namespace")
+	}
+	for _, attr := range statementEl.ChildElements() {
+		if attr.Tag != "Attribute" {
+			continue
+		}
+		if attr.NamespaceURI() != samlAssertionNS {
+			return errors.New("attribute outside the SAML assertion namespace")
+		}
+		for _, value := range attr.ChildElements() {
+			if value.Tag == "AttributeValue" && value.NamespaceURI() != samlAssertionNS {
+				return errors.New("attribute value outside the SAML assertion namespace")
+			}
+		}
+	}
+	return nil
+}
+
 func requireSAMLNameIDs(parent *etree.Element, parentName string) error {
 	for _, c := range parent.ChildElements() {
 		if c.Tag == "NameID" && c.NamespaceURI() != samlAssertionNS {
@@ -175,6 +204,41 @@ func requireSAMLNameIDs(parent *etree.Element, parentName string) error {
 		}
 	}
 	return nil
+}
+
+// responseErrorCategories are the crewjam/saml error classes worth telling apart
+// in the log, most specific first.
+var responseErrorCategories = []error{
+	saml.ErrUntrustedCertificate,
+	saml.ErrCertificateNotValidNow,
+	saml.ErrInvalidCertificate,
+	saml.ErrInvalidSignature,
+	saml.ErrDecryptionFailed,
+	saml.ErrExpired,
+	saml.ErrNotYetValid,
+	saml.ErrIssuerMismatch,
+	saml.ErrDestinationMismatch,
+	saml.ErrRequestIDMismatch,
+	saml.ErrAudienceMismatch,
+	saml.ErrAuthnContextMismatch,
+	saml.ErrMissingElement,
+	saml.ErrMalformedMessage,
+	saml.ErrUnsupported,
+}
+
+// responseErrorCategory names the class of a response validation error using
+// fixed strings only, so nothing from the response can reach the log.
+func responseErrorCategory(err error) string {
+	for _, category := range responseErrorCategories {
+		if errors.Is(err, category) {
+			return category.Error()
+		}
+	}
+	var badStatus saml.ErrBadStatus
+	if errors.As(err, &badStatus) {
+		return "saml: IdP returned a non-success status"
+	}
+	return "saml: unclassified"
 }
 
 func recoverToError[T any](what string, fn func() (T, error)) (result T, err error) {
