@@ -22,6 +22,7 @@ from pathlib import Path
 
 import cluster
 import portfwd
+import yaml
 from tmi_common import (
     check_tool,
     get_project_root,
@@ -296,12 +297,54 @@ _DB_URL_HOST_RE = re.compile(r"(postgres://[^\"'\s]*@)(localhost|127\.0\.0\.1)(?
 def rewrite_db_host_for_incluster(config_text: str, *, db_host: str = IN_CLUSTER_DB_HOST) -> str:
     """Rewrite a postgres:// URL's localhost/127.0.0.1 host to db_host.
 
-    Used when delivering config-development.yml to the in-cluster server so the
-    pod can reach the host-published Postgres. Leaves every other host reference
+    Used when deriving the in-cluster server's TMI_DATABASE_URL from
+    config-development.yml, whose URL is for host-side tools. Leaves every other host reference
     (redis, OAuth callback allowlist, etc.) untouched, and is a no-op when the
     URL already points somewhere else (e.g. an oracle:// URL, or an explicit host).
     """
     return _DB_URL_HOST_RE.sub(rf"\1{db_host}", config_text)
+
+
+# Bootstrap secrets the pod reads from Secret/tmi-secrets (or tmi-oracle-db) as
+# env vars instead, so the ConfigMap must not carry them (#1217).
+_CONFIG_SECRET_PATHS = (
+    ("auth", "jwt", "secret"),
+    ("database", "url"),
+    ("database", "redis", "password"),
+)
+_SECRET_KEY_RE = re.compile(r"(secret|password|private_key|api_key|encryption_key)$")
+_URL_CREDENTIALS_RE = re.compile(r"://[^/\s@]*:[^/\s@]+@")
+
+
+def _secret_config_paths(node, path: str = "") -> list[str]:
+    """Dotted paths of config values that look like secrets (pure)."""
+    if isinstance(node, dict):
+        return [p for k, v in node.items()
+                for p in _secret_config_paths(v, f"{path}.{k}" if path else str(k))]
+    if isinstance(node, list):
+        return [p for i, v in enumerate(node) for p in _secret_config_paths(v, f"{path}[{i}]")]
+    if node and (_SECRET_KEY_RE.search(path) or _URL_CREDENTIALS_RE.search(str(node))):
+        return [path]
+    return []
+
+
+def config_without_secrets(config_text: str) -> str:
+    """The dev config as YAML without its bootstrap secrets, for the ConfigMap.
+
+    Exits, naming the keys but never the values, if any other secret remains."""
+    config = yaml.safe_load(config_text) or {}
+    for *parents, leaf in _CONFIG_SECRET_PATHS:
+        node = config
+        for key in parents:
+            node = node.get(key) or {}
+        node.pop(leaf, None)
+    leftover = _secret_config_paths(config)
+    if leftover:
+        log_error(f"{CONFIG_FILE} holds secrets that would be readable in ConfigMap/{CONFIGMAP_NAME}: "
+                  f"{', '.join(leftover)}. Move them to .local/oauth-providers.env (delivered as a Secret) "
+                  "or an admin setting.")
+        sys.exit(1)
+    return yaml.safe_dump(config, sort_keys=False)
 
 
 def render_configmap_yaml(*, name: str, namespace: str, file_key: str, content: str) -> str:
@@ -651,8 +694,9 @@ def dev_database_url(config_text: str, cluster_target: str) -> str | None:
 
 
 def seed_tmi_secret_keys(cluster_target: str = "docker-desktop", db: str = "postgres") -> None:
-    """Merge the keys tmi-rotator (#965) needs into Secret/tmi-secrets on a dev
-    cluster: the settings-encryption key (id 1) and TMI_DATABASE_URL (from
+    """Merge the keys tmi-server and tmi-rotator (#965) need into
+    Secret/tmi-secrets on a dev cluster: the settings-encryption key (id 1), a
+    random JWT signing secret (#1217) and TMI_DATABASE_URL (from
     config-development.yml, host rewritten to the in-cluster Postgres). Only
     absent keys are written; present values are never touched. The patch is
     piped to kubectl on stdin, so nothing is written to disk, printed, or put
@@ -660,6 +704,7 @@ def seed_tmi_secret_keys(cluster_target: str = "docker-desktop", db: str = "post
     wanted: dict[str, Callable[[], str | None]] = {
         "TMI_SECRET_SETTINGS_ENCRYPTION_KEY": lambda: secrets.token_hex(32),
         "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID": lambda: "1",
+        "TMI_JWT_SECRET": lambda: secrets.token_hex(32),
     }
     if db != "oracle":
         def _db_url():
@@ -703,11 +748,8 @@ def apply_incluster_postgres(cluster_target: str) -> None:
     log_success("In-cluster Postgres ready (svc/postgres:5432)")
 
 
-def deliver_config(cluster_target: str = "docker-desktop") -> None:
-    content = (get_project_root() / CONFIG_FILE).read_text()
-    # The on-disk config points the DB at localhost (for host-side tools); rewrite
-    # it to the in-cluster `postgres` Service (k3s and docker-desktop).
-    content = rewrite_db_host_for_incluster(content, db_host=in_cluster_db_host(cluster_target))
+def deliver_config() -> None:
+    content = config_without_secrets((get_project_root() / CONFIG_FILE).read_text())
     manifest = render_configmap_yaml(
         name=CONFIGMAP_NAME, namespace=NS, file_key="config.yml", content=content,
     )
@@ -859,8 +901,8 @@ def create_oracle_db_secret() -> None:
     be delivered as a Secret and surfaced to the pod as env vars. server-oracle.yml
     pulls them in via secretKeyRef. The server reads TMI_DATABASE_URL (12-factor
     override of database.url — see internal/config/config.go) and ORACLE_PASSWORD
-    (the ADB user password — see auth/db/gorm.go); config-development.yml carries a
-    postgres URL, so without this the oracle pod would dial postgres and crash.
+    (the ADB user password — see auth/db/gorm.go). The ConfigMap carries no
+    database URL (config_without_secrets), so the pod cannot start without this.
     """
     url = os.environ.get("TMI_DATABASE_URL", "")
     password = os.environ.get("ORACLE_PASSWORD", "")
@@ -1304,7 +1346,7 @@ def start(*, db: str, cluster_target: str = "docker-desktop",
     apply_platform_base(cluster_target)
     if cluster_target in ("k3s", "docker-desktop") and db != "oracle":
         apply_incluster_postgres(cluster_target)  # in-cluster DB up before the server (AutoMigrate)
-    deliver_config(cluster_target)
+    deliver_config()
     create_embedding_secret()
     create_oauth_providers_secret()
     if db == "oracle":
@@ -1412,7 +1454,6 @@ def restart(*, db: str, cluster_target: str = "docker-desktop",
         ensure_k3s_registry()
     # docker-desktop: no registry — build_and_push imports the images directly.
     build_and_push(db, cluster_target)
-    deliver_config(cluster_target)
     # Re-delivered on every restart for the same reason config.yml is: the local
     # file is the source of truth, so editing it and running dev-restart applies
     # the change (#791).
@@ -1426,6 +1467,8 @@ def restart(*, db: str, cluster_target: str = "docker-desktop",
     ensure_redis_password_secret()
     seed_tmi_secret_keys(cluster_target, db)
     apply_platform_base(cluster_target)
+    # After the seeding: the ConfigMap leaves out secrets the pod reads from tmi-secrets.
+    deliver_config()
     apply_overlay(db, cluster_target)
     kubectl(["-n", NS, "rollout", "restart", "deploy/tmi-server"])
     kubectl(["-n", NS, "rollout", "status", "deploy/tmi-server", f"--timeout={server_rollout_timeout(db)}"])
@@ -1445,6 +1488,7 @@ def teardown(*, db: str = "postgres", cluster_target: str = "docker-desktop") ->
     - redis Deployment + Service
     - controller Deployment + RBAC (ServiceAccount, ClusterRole, ClusterRoleBinding)
     - TMIComponent CRs (tmi-extractor, tmi-chunk-embed)
+    - CronJob tmi-rotator and its Jobs
     - ConfigMap tmi-server-config
     - Secret tmi-embedding
     - Secret tmi-oracle-wallet (defensive; no-op if never created)
@@ -1480,6 +1524,16 @@ def teardown(*, db: str = "postgres", cluster_target: str = "docker-desktop") ->
     # Server and Redis Deployments + Services
     kubectl(
         ["-n", NS, "delete", "deploy,svc", "tmi-server", "redis", "--ignore-not-found"],
+        check=False,
+    )
+
+    # Rotator CronJob and its Jobs; without Postgres every nightly run fails (#1130)
+    kubectl(
+        ["-n", NS, "delete", "cronjob", "tmi-rotator", "--ignore-not-found"],
+        check=False,
+    )
+    kubectl(
+        ["-n", NS, "delete", "job", "-l", "app=tmi-rotator", "--ignore-not-found"],
         check=False,
     )
 

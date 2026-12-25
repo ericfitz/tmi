@@ -79,14 +79,20 @@ done
 ## 3. Server configuration
 
 `dev-up` regenerates the `tmi-server-config` ConfigMap from
-`config-development.yml` on **every** run (only the Postgres URL host is rewritten
-for the pod). Anything patched into the live ConfigMap with `kubectl edit`/`kubectl
-patch` is silently discarded on the next deploy, so put bootstrap changes in
+`config-development.yml` on **every** run, without its secrets (see below).
+Anything patched into the live ConfigMap with `kubectl edit`/`kubectl patch` is
+silently discarded on the next deploy, so put bootstrap changes in
 `config-development.yml`, not in the cluster.
 
-The ConfigMap carries **bootstrap keys only** (server, database, JWT secret,
-logging). Operational settings, including the OAuth callback allowlist that
-authorizes browser origins such as `http://<node1>:30081/*`, live in the
+The ConfigMap carries **non-secret bootstrap keys only** (server, database,
+logging). The JWT signing secret, Postgres URL and Redis password live in
+`Secret/tmi-secrets`. `dev-up` seeds missing keys there and never overwrites
+existing ones: the JWT secret is random per cluster (`auth.jwt.secret` in
+`config-development.yml` is not used in the cluster), and a changed `database.url`
+only takes effect after you remove `TMI_DATABASE_URL` from the Secret. `dev-up`
+stops if anything else in `config-development.yml` looks like a secret.
+
+Operational settings, including the OAuth callback allowlist that authorizes browser origins such as `http://<node1>:30081/*`, live in the
 `system_settings` table and are read at request time (#419). To authorize a new
 origin:
 

@@ -10,6 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cluster
 import deploy
+import yaml
 
 _patcher = None
 
@@ -1080,22 +1081,90 @@ class TestSeedTmiSecretKeys(unittest.TestCase):
     def test_adds_all_when_absent(self):
         (data,) = self._run(set())
         self.assertEqual(set(data), {"TMI_SECRET_SETTINGS_ENCRYPTION_KEY",
-                                     "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID", "TMI_DATABASE_URL"})
+                                     "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID", "TMI_DATABASE_URL",
+                                     "TMI_JWT_SECRET"})
+        self.assertGreaterEqual(len(base64.b64decode(data["TMI_JWT_SECRET"])), 32)
         self.assertEqual(base64.b64decode(data["TMI_DATABASE_URL"]).decode(),
                          "postgres://u:pw@postgres:5432/d?sslmode=disable")
         self.assertEqual(base64.b64decode(data["TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID"]), b"1")
 
     def test_never_overwrites_existing(self):
-        (data,) = self._run({"TMI_SECRET_SETTINGS_ENCRYPTION_KEY", "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID"})
+        (data,) = self._run({"TMI_SECRET_SETTINGS_ENCRYPTION_KEY", "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID",
+                             "TMI_JWT_SECRET"})
         self.assertEqual(set(data), {"TMI_DATABASE_URL"})
 
     def test_no_patch_when_all_present(self):
         self.assertEqual(self._run({"TMI_SECRET_SETTINGS_ENCRYPTION_KEY",
-                                    "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID", "TMI_DATABASE_URL"}), [])
+                                    "TMI_SECRET_SETTINGS_ENCRYPTION_CONTEXT_ID", "TMI_DATABASE_URL",
+                                    "TMI_JWT_SECRET"}), [])
 
     def test_oracle_skips_database_url(self):
         (data,) = self._run(set(), db="oracle")
         self.assertNotIn("TMI_DATABASE_URL", data)
+
+
+class TestConfigWithoutSecrets(unittest.TestCase):
+    """The tmi-server-config ConfigMap never carries a secret (#1217)."""
+
+    CONFIG = """
+server: {port: "8080"}
+database:
+  url: "postgres://u:db-pw@localhost:5432/d"
+  redis: {host: localhost, password: redis-pw}
+auth:
+  build_mode: dev
+  jwt: {secret: jwt-value, signing_method: HS256}  # old: jwt-comment
+"""
+
+    def test_bootstrap_secrets_removed_and_the_rest_kept(self):
+        out = deploy.config_without_secrets(self.CONFIG)
+        for value in ("db-pw", "redis-pw", "jwt-value", "jwt-comment"):
+            self.assertNotIn(value, out)
+        self.assertEqual(yaml.safe_load(out), {
+            "server": {"port": "8080"},
+            "database": {"redis": {"host": "localhost"}},
+            "auth": {"build_mode": "dev", "jwt": {"signing_method": "HS256"}},
+        })
+
+    def test_missing_sections_are_fine(self):
+        self.assertEqual(yaml.safe_load(deploy.config_without_secrets("auth:\nserver: {port: '1'}\n")),
+                         {"auth": None, "server": {"port": "1"}})
+
+    def test_any_other_secret_stops_the_deploy_without_printing_it(self):
+        for extra, path in (
+            ("oauth: {providers: {google: {client_secret: leak-me}}}", "oauth.providers.google.client_secret"),
+            ("cache: {url: 'rediss://:leak-me@host:6379'}", "cache.url"),
+        ):
+            with self.subTest(path), mock.patch.object(deploy, "log_error") as err, \
+                 self.assertRaises(SystemExit):
+                deploy.config_without_secrets(self.CONFIG + extra)
+            message = err.call_args.args[0]
+            self.assertIn(path, message)
+            self.assertNotIn("leak-me", message)
+
+
+class TestTeardownCoversWorkloads(unittest.TestCase):
+    """Every workload the dev overlays deploy is deleted by teardown (#1130)."""
+
+    def test_overlay_workloads_are_deleted(self):
+        deleted = []
+        with mock.patch.object(deploy, "kubectl", side_effect=lambda args, **_: deleted.append(args)), \
+             mock.patch.object(deploy, "set_active_context"), \
+             mock.patch.object(deploy, "snapshot_dev_config"), \
+             mock.patch.object(deploy, "stop_port_forward"), \
+             mock.patch.object(deploy, "log_success"):
+            deploy.teardown()
+        names = {a for args in deleted for a in args}
+        workloads = set()
+        for overlay in ("docker-desktop", "docker-desktop-oracle", "k3s"):
+            base = _DEV_DIR / overlay
+            for res in yaml.safe_load((base / "kustomization.yaml").read_text())["resources"]:
+                for doc in yaml.safe_load_all((base / res).read_text()):
+                    if doc and doc["kind"] in ("Deployment", "StatefulSet", "DaemonSet", "Job",
+                                               "CronJob", "TMIComponent"):
+                        workloads.add(doc["metadata"]["name"])
+        self.assertIn("tmi-rotator", workloads)
+        self.assertEqual(workloads - names, set(), "not deleted by teardown()")
 
 
 if __name__ == "__main__":
