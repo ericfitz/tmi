@@ -3,7 +3,8 @@
 # fails if the PR edits a version file or the embedded spec drifts from
 # api-schema/tmi-openapi.json. On push to main, the bump job folds every
 # unbumped commit into one chore(version) commit plus a v<server> tag, pushed
-# by the ericfitz-version-bump App (the main ruleset's only bypass actor).
+# with the repo's deploy key (the main ruleset's only bypass actor; secret
+# VERSION_BUMP_DEPLOY_KEY).
 name: Version
 on:
   push: { branches: [main] }

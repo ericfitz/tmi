@@ -82,6 +82,7 @@ query-filters:
 #   - api/metadata_helpers.go         (metadata CRUD, map-Where + OrderByCol)
 #   - api/team_middleware.go          (IsTeamMemberOrAdmin)
 #   - api/team_store_gorm.go          (team relationship traversal)
+#   - api/user_reference.go           (findUserByReference)
 #   - auth/repository/user_repository.go (GetByProviderID)
 #
 # Reason: "GORM map-based queries are parameterized internally"

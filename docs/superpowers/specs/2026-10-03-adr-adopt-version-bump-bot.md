@@ -17,6 +17,7 @@ Under #627, a "Version Bump" job pushed a `chore(version)` commit onto every PR 
 1. **2026-10-02: bump after merge on main.** PRs never touch version files. A push-to-main job folds every unbumped merged commit into one bump commit, still incrementing once per PR in merge order. A dedicated GitHub App is the only bypass actor on the main ruleset. (The GitHub Actions app, integration 15368, cannot be a bypass actor on a user-owned repo: the API returns 422.)
 2. **2026-10-03: make it a portable bot in its own repo**, `ericfitz/version-bump-bot`, installable on any of Eric's repos, instead of tmi-only workflow code. A separate `ericfitz/deps-bump-bot` handles dependency bumps. tmi adopts version-bump-bot `v1` and closes #1024. Design: that repo's `docs/superpowers/specs/2026-10-03-version-bump-bot-design.md`.
 3. The bump commit and its tags are pushed in one `git push --atomic`. tmi gets a `v<server version>` tag per bump, which it never had before.
+4. **2026-12-25: push with a deploy key instead of a GitHub App.** Eric removed the `ericfitz-version-bump` App and chose to keep automatic bumps. A write deploy key (secret `VERSION_BUMP_DEPLOY_KEY`) replaces the App and its two secrets everywhere below. Alternatives considered: setting versions by hand on each PR, as tmi-ux does, and one bump PR per release. The trade-off accepted: a long-lived credential that can push to `main`.
 
 ## What tmi runs
 
