@@ -6,8 +6,8 @@
 # the main ruleset's required checks pass, including "guard / Version Guard",
 # which passes as long as the PR leaves the version files alone. The version
 # itself is bumped after the merge by version-bump-bot (.github/workflows/
-# version.yml); its push-to-main run reads VERSION_BUMP_APP_* from repository
-# Actions secrets, not the Dependabot store.
+# version.yml); its push-to-main run reads VERSION_BUMP_DEPLOY_KEY from
+# repository Actions secrets, not the Dependabot store.
 #
 # delete_branch_on_merge is on at the repo level, so the head branch goes
 # away after the merge.
