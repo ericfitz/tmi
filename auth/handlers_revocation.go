@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -461,55 +462,36 @@ func strictJSONBindForRevoke(c *gin.Context, target any) string {
 	return ""
 }
 
-// detectDuplicateJSONKeys checks for duplicate keys in a JSON object.
+// detectDuplicateJSONKeys checks for duplicate keys at the root of a JSON object.
 // Go's standard json.Decoder silently overwrites duplicate keys with the last value,
-// so we need to manually detect this.
+// which can lead to unexpected behavior or security issues. The message never
+// quotes the input: it is returned to the client and the body holds credentials.
 func detectDuplicateJSONKeys(data []byte) string {
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-
-	// Use Token() to read tokens and track keys
-	keys := make(map[string]bool)
-	depth := 0
-
-	for {
-		token, err := decoder.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			// Let the main decoder handle syntax errors
-			return ""
-		}
-
-		switch t := token.(type) {
-		case json.Delim:
-			switch t {
-			case '{':
-				if depth == 0 {
-					// Reset keys for the root object
-					keys = make(map[string]bool)
-				}
-				depth++
-			case '}':
-				depth--
-			case '[':
-				depth++
-			case ']':
-				depth--
-			}
-		case string:
-			// This could be a key (if we just entered an object) or a value
-			// We only check for duplicates at the root level (depth == 1)
-			if depth == 1 {
-				// Check if next token is a value (meaning this string was a key)
-				// We track all strings at depth 1 as potential keys
-				if keys[t] {
-					return fmt.Sprintf("Invalid JSON: duplicate key '%s'", t)
-				}
-				keys[t] = true
-			}
-		}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "" // the main decoder reports syntax and type errors
 	}
 
+	keys := make(map[string]bool)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		key, ok := token.(string)
+		if !ok {
+			return ""
+		}
+		if keys[key] {
+			return "Invalid JSON: duplicate key"
+		}
+		keys[key] = true
+
+		// Skip the whole value, so nothing inside it is taken for a key.
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return ""
+		}
+	}
 	return ""
 }
