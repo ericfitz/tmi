@@ -107,20 +107,10 @@ func TestFindExistingWebhookDelivery_IgnoresOtherSubscriptions(t *testing.T) {
 		}})
 	})
 
-	if got := c.findExistingWebhookDelivery(testSubscriptionID); got != "" {
-		t.Fatalf("got %q, want empty for a delivery belonging to another subscription", got)
+	if got, err := c.findExistingWebhookDelivery(testSubscriptionID); err != nil || got != "" {
+		t.Fatalf("got %q, %v, want empty for a delivery belonging to another subscription", got, err)
 	}
 	if gotQuery != testSubscriptionID {
 		t.Fatalf("subscription_id query = %q, want %q", gotQuery, testSubscriptionID)
-	}
-}
-
-func TestFindExistingWebhookDelivery_ErrorStatusReturnsEmpty(t *testing.T) {
-	c := newTestAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-
-	if got := c.findExistingWebhookDelivery(testSubscriptionID); got != "" {
-		t.Fatalf("got %q, want empty", got)
 	}
 }

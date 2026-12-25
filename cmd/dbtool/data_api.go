@@ -168,37 +168,70 @@ func seedViaAPI(serverURL, token string, entry SeedEntry, refs RefMap, db *testd
 
 // --- Idempotency helpers ---
 
-func (c *apiClient) findExistingTM(name string) string {
+func (c *apiClient) findExistingTM(name string) (string, error) {
 	return c.findExistingByNameHTTP("/threat_models", "threat_models", name)
 }
 
-func (c *apiClient) findExistingTeam(name string) string {
+func (c *apiClient) findExistingTeam(name string) (string, error) {
 	return c.findExistingByNameHTTP("/teams", "teams", name)
 }
 
-func (c *apiClient) findExistingProject(name string) string {
+func (c *apiClient) findExistingProject(name string) (string, error) {
 	return c.findExistingByNameHTTP("/projects", "projects", name)
 }
 
-func (c *apiClient) findExistingWebhook(name string) string {
+func (c *apiClient) findExistingWebhook(name string) (string, error) {
 	return c.findExistingByNameHTTP("/admin/webhooks/subscriptions", "subscriptions", name)
 }
 
-func (c *apiClient) findExistingSurvey(name string) string {
-	log := slogging.Get()
-	// Try admin endpoint, then intake endpoint as fallback
-	id := c.findExistingByNameHTTP("/admin/surveys", "surveys", name)
-	if id == "" {
-		// The admin endpoint may fail if token lacks admin privileges in this session.
-		// Try the intake endpoint which is available to all authenticated users.
-		id = c.findExistingByNameHTTP("/intake/surveys", "surveys", name)
+func (c *apiClient) findExistingSurvey(name string) (string, error) {
+	return c.findExistingByNameHTTP("/admin/surveys", "surveys", name)
+}
+
+// listPageSize is the largest page every list endpoint accepts.
+const listPageSize = 100
+
+// findIDInList pages through a list endpoint and returns the idKey value of
+// the first item match accepts, or empty if no item does. path may carry a
+// query string.
+//
+// Seeding creates a resource when this reports none, so a lookup that could
+// not be completed is an error, never "none": either mistake leaves a second
+// copy of the fixture (#1374).
+func (c *apiClient) findIDInList(path, itemsKey, idKey string, match func(map[string]any) bool) (string, error) {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
 	}
-	if id == "" {
-		log.Debug("  findExistingSurvey: no match for %q", name)
-	} else {
-		log.Debug("  findExistingSurvey: found %q -> %s", name, id)
+	for offset := 0; ; offset += listPageSize {
+		page := fmt.Sprintf("%s%slimit=%d&offset=%d", path, sep, listPageSize, offset)
+		result, status, err := c.apiRequest("GET", page, nil)
+		if err != nil {
+			return "", fmt.Errorf("failed to list %s: %w", path, err)
+		}
+		if status < 200 || status >= 300 {
+			return "", fmt.Errorf("failed to list %s: HTTP %d - %v", path, status, result)
+		}
+		value, present := result[itemsKey]
+		items, ok := value.([]any)
+		if !present || (!ok && value != nil) {
+			return "", fmt.Errorf("failed to list %s: response has no %q array", path, itemsKey)
+		}
+		for _, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok || !match(m) {
+				continue
+			}
+			// extractID, not a string assertion: a few resources (TriageNote)
+			// use an integer id.
+			if id, ok := extractID(m[idKey]); ok {
+				return id, nil
+			}
+		}
+		if len(items) < listPageSize {
+			return "", nil
+		}
 	}
-	return id
 }
 
 // findExistingByFieldHTTP searches a list endpoint for the item whose matchKey
@@ -207,124 +240,58 @@ func (c *apiClient) findExistingSurvey(name string) string {
 // Most TMI collections are name/id shaped, but /admin/groups matches on
 // group_name and identifies rows by internal_uuid, so both the match field and
 // the id field are parameters rather than assumptions.
-func (c *apiClient) findExistingByFieldHTTP(path, itemsKey, matchKey, want, idKey string) string {
-	result, status, err := c.apiRequest("GET", path+"?limit=100", nil)
-	if err != nil || status >= 300 {
-		return ""
-	}
-	items, ok := result[itemsKey].([]any)
-	if !ok {
-		return ""
-	}
-	for _, item := range items {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if got, _ := m[matchKey].(string); got != want {
-			continue
-		}
-		// extractID, not a string assertion: a few resources (TriageNote) use
-		// an integer id, and this is the idempotency check -- getting it wrong
-		// re-creates the resource on every seed rather than reusing it.
-		if id, ok := extractID(m[idKey]); ok {
-			return id
-		}
-	}
-	return ""
+func (c *apiClient) findExistingByFieldHTTP(path, itemsKey, matchKey, want, idKey string) (string, error) {
+	return c.findIDInList(path, itemsKey, idKey, func(m map[string]any) bool {
+		got, _ := m[matchKey].(string)
+		return got == want
+	})
 }
 
 // findExistingByNameHTTP finds a resource by its name property and returns its id.
-func (c *apiClient) findExistingByNameHTTP(path, itemsKey, name string) string {
+func (c *apiClient) findExistingByNameHTTP(path, itemsKey, name string) (string, error) {
 	return c.findExistingByFieldHTTP(path, itemsKey, "name", name, "id")
 }
 
 // findExistingWebhookDelivery returns the ID of any delivery already recorded
 // for the given subscription, or empty if there is none.
 //
-// Deliveries have no name to match on, so this filters by subscription_id
-// rather than going through findExistingByFieldHTTP (which also owns the query
-// string and so cannot carry an extra filter).
-func (c *apiClient) findExistingWebhookDelivery(subscriptionID string) string {
-	path := fmt.Sprintf("/admin/webhooks/deliveries?subscription_id=%s&limit=100",
-		neturl.QueryEscape(subscriptionID))
-	result, status, err := c.apiRequest("GET", path, nil)
-	if err != nil || status >= 300 {
-		return ""
-	}
-	items, ok := result["deliveries"].([]any)
-	if !ok {
-		return ""
-	}
-	for _, item := range items {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
+// Deliveries have no name to match on, so this filters by subscription_id.
+func (c *apiClient) findExistingWebhookDelivery(subscriptionID string) (string, error) {
+	path := "/admin/webhooks/deliveries?subscription_id=" + neturl.QueryEscape(subscriptionID)
+	return c.findIDInList(path, "deliveries", "id", func(m map[string]any) bool {
 		// Re-check the filter server-side result: reusing a delivery that belongs
 		// to a different subscription would point CATS at an unrelated row.
-		if got, _ := m["subscription_id"].(string); got != "" && got != subscriptionID {
-			continue
-		}
-		if id, ok := extractID(m["id"]); ok {
-			return id
-		}
-	}
-	return ""
+		got, _ := m["subscription_id"].(string)
+		return got == "" || got == subscriptionID
+	})
 }
 
-// findFirstIDHTTP returns the id of the first item in a listing, for resources
+// findFirstID returns the id of the first item in a listing, for resources
 // that have no name to match on (content feedback). Empty if the listing is
-// empty or unreachable.
-func (c *apiClient) findFirstIDHTTP(path, itemsKey string) string {
-	result, status, err := c.apiRequest("GET", path+"?limit=1", nil)
-	if err != nil || status >= 300 {
-		return ""
-	}
-	items, ok := result[itemsKey].([]any)
-	if !ok || len(items) == 0 {
-		return ""
-	}
-	m, ok := items[0].(map[string]any)
-	if !ok {
-		return ""
-	}
-	id, _ := extractID(m["id"])
-	return id
+// empty.
+func (c *apiClient) findFirstID(path, itemsKey string) (string, error) {
+	return c.findIDInList(path, itemsKey, "id", func(map[string]any) bool { return true })
 }
 
 // AdminGroup matches on group_name and identifies rows by internal_uuid rather
 // than id, which is why the generic by-field helper exists.
-func (c *apiClient) findExistingGroup(groupName string) string {
+func (c *apiClient) findExistingGroup(groupName string) (string, error) {
 	return c.findExistingByFieldHTTP("/admin/groups", "groups", "group_name", groupName, "internal_uuid")
 }
 
 // findExistingSurveyResponse returns the ID and status of the current user's
-// response to the given survey, or empty strings if there is none.
-func (c *apiClient) findExistingSurveyResponse(surveyID string) (id, status string) {
-	result, code, err := c.apiRequest("GET", "/intake/survey_responses?limit=100", nil)
-	if err != nil || code >= 300 {
-		return "", ""
-	}
-	items, _ := result["survey_responses"].([]any)
-	for _, item := range items {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if sid, _ := m["survey_id"].(string); sid != surveyID {
-			continue
-		}
-		if rid, _ := m["id"].(string); rid != "" {
-			st, _ := m["status"].(string)
-			return rid, st
-		}
-	}
-	return "", ""
+// response to the given survey. status is meaningful only when id is set.
+func (c *apiClient) findExistingSurveyResponse(surveyID string) (id, status string, err error) {
+	id, err = c.findIDInList("/intake/survey_responses", "survey_responses", "id", func(m map[string]any) bool {
+		status, _ = m["status"].(string)
+		sid, _ := m["survey_id"].(string)
+		return sid == surveyID
+	})
+	return id, status, err
 }
 
 // findExistingClientCredential checks if the current user already has a credential with the given name.
-func (c *apiClient) findExistingClientCredential(name string) string {
+func (c *apiClient) findExistingClientCredential(name string) (string, error) {
 	return c.findExistingByNameHTTP("/me/client_credentials", "credentials", name)
 }
 
@@ -335,7 +302,11 @@ func (c *apiClient) seedThreatModel(entry SeedEntry, _ RefMap) (*SeedResult, err
 
 	name, _ := entry.Data["name"].(string)
 	if name != "" {
-		if existingID := c.findExistingTM(name); existingID != "" {
+		existingID, err := c.findExistingTM(name)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			log.Info("  %s already exists: %s (skipping)", entry.Kind, existingID)
 			return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: existingID}, nil
 		}
@@ -487,13 +458,21 @@ func (c *apiClient) transferOwnerViaDB(tmID string, patch map[string]any) error 
 // members=[] forever, and the spec's memberships never came back.
 func (c *apiClient) seedTeam(entry SeedEntry, refs RefMap) (*SeedResult, error) {
 	name, _ := entry.Data["name"].(string)
-	return c.seedTeamOrProject(entry, refs, "/teams", c.findExistingTeam(name))
+	existingID, err := c.findExistingTeam(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.seedTeamOrProject(entry, refs, "/teams", existingID)
 }
 
 // seedProject creates or reconciles a project; see seedTeam.
 func (c *apiClient) seedProject(entry SeedEntry, refs RefMap) (*SeedResult, error) {
 	name, _ := entry.Data["name"].(string)
-	return c.seedTeamOrProject(entry, refs, "/projects", c.findExistingProject(name))
+	existingID, err := c.findExistingProject(name)
+	if err != nil {
+		return nil, err
+	}
+	return c.seedTeamOrProject(entry, refs, "/projects", existingID)
 }
 
 func (c *apiClient) seedTeamOrProject(entry SeedEntry, refs RefMap, collection, existingID string) (*SeedResult, error) {
@@ -587,7 +566,11 @@ func (c *apiClient) seedGroup(entry SeedEntry, _ RefMap) (*SeedResult, error) {
 
 	groupName, _ := entry.Data["group_name"].(string)
 	if groupName != "" {
-		if existingID := c.findExistingGroup(groupName); existingID != "" {
+		existingID, err := c.findExistingGroup(groupName)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			log.Info("  group already exists: %s (skipping)", existingID)
 			return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: existingID}, nil
 		}
@@ -689,7 +672,11 @@ func (c *apiClient) seedNestedResource(
 	// Idempotency: check if a child resource with this name already exists
 	name, _ := entry.Data["name"].(string)
 	if name != "" {
-		if existingID := c.findExistingByNameHTTP(collectionPath, resourcePath, name); existingID != "" {
+		existingID, err := c.findExistingByNameHTTP(collectionPath, resourcePath, name)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			log.Info("  %s already exists: %s (skipping)", entry.Kind, existingID)
 			return &SeedResult{
 				Ref:  entry.Ref,
@@ -738,7 +725,11 @@ func (c *apiClient) seedFeedback(entry SeedEntry, refs RefMap) (*SeedResult, err
 	}
 
 	collectionPath := fmt.Sprintf("/threat_models/%s/feedback", tmID)
-	if existingID := c.findFirstIDHTTP(collectionPath, "feedback"); existingID != "" {
+	existingID, err := c.findFirstID(collectionPath, "items")
+	if err != nil {
+		return nil, err
+	}
+	if existingID != "" {
 		log.Info("  %s already exists: %s (skipping)", entry.Kind, existingID)
 		return &SeedResult{
 			Ref:   entry.Ref,
@@ -829,7 +820,11 @@ func (c *apiClient) seedWebhook(entry SeedEntry, _ RefMap) (*SeedResult, error) 
 
 	name, _ := entry.Data["name"].(string)
 	if name != "" {
-		if existingID := c.findExistingWebhook(name); existingID != "" {
+		existingID, err := c.findExistingWebhook(name)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			log.Info("  webhook already exists: %s (skipping)", existingID)
 			// Pin on this path too: a fixture seeded before pinning existed is
 			// otherwise left mortal forever, since re-seeding never recreates it.
@@ -975,7 +970,11 @@ func (c *apiClient) seedWebhookTestDelivery(entry SeedEntry, refs RefMap) (*Seed
 	// Idempotency (#742): a delivery left by an earlier seed run serves the same
 	// purpose as a fresh one -- the reference file only needs some delivery ID
 	// for CATS to fuzz -- and re-triggering is what broke a repeat seed.
-	if existingID := c.findExistingWebhookDelivery(webhookID); existingID != "" {
+	existingID, err := c.findExistingWebhookDelivery(webhookID)
+	if err != nil {
+		return nil, err
+	}
+	if existingID != "" {
 		log.Info("  webhook test delivery already exists: %s (skipping)", existingID)
 		return &SeedResult{Ref: entry.Ref, Kind: kindWebhookTestDeliv, ID: existingID}, nil
 	}
@@ -1050,7 +1049,11 @@ func (c *apiClient) seedAddon(entry SeedEntry, refs RefMap) (*SeedResult, error)
 	// Idempotency: check if an addon with this name already exists
 	name, _ := entry.Data["name"].(string)
 	if name != "" {
-		if existingID := c.findExistingByNameHTTP("/addons", "addons", name); existingID != "" {
+		existingID, err := c.findExistingByNameHTTP("/addons", "addons", name)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			log.Info("  addon already exists: %s (skipping)", existingID)
 			return &SeedResult{Ref: entry.Ref, Kind: kindAddon, ID: existingID}, nil
 		}
@@ -1088,7 +1091,11 @@ func (c *apiClient) seedSurvey(entry SeedEntry, _ RefMap) (*SeedResult, error) {
 
 	name, _ := entry.Data["name"].(string)
 	if name != "" {
-		if existingID := c.findExistingSurvey(name); existingID != "" {
+		existingID, err := c.findExistingSurvey(name)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			log.Info("  survey already exists: %s (skipping)", existingID)
 			return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: existingID}, nil
 		}
@@ -1103,7 +1110,11 @@ func (c *apiClient) seedSurvey(entry SeedEntry, _ RefMap) (*SeedResult, error) {
 	// Handle 409 as idempotent (name+version already exists)
 	if status == http.StatusConflict {
 		log.Info("  Survey already exists (conflict), looking up by name...")
-		if existingID := c.findExistingSurvey(name); existingID != "" {
+		existingID, err := c.findExistingSurvey(name)
+		if err != nil {
+			return nil, err
+		}
+		if existingID != "" {
 			return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: existingID}, nil
 		}
 		return nil, fmt.Errorf("survey conflict but could not find existing: %v", result)
@@ -1148,7 +1159,11 @@ func (c *apiClient) seedSurveyResponse(entry SeedEntry, refs RefMap) (*SeedResul
 	// Idempotency: reuse the caller's existing response to this survey
 	id, status := "", ""
 	if surveyID != "" {
-		id, status = c.findExistingSurveyResponse(surveyID)
+		var err error
+		id, status, err = c.findExistingSurveyResponse(surveyID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if id != "" {
 		log.Info("  survey response for survey %s already exists: %s (status %s)", surveyID, id, status)
@@ -1200,7 +1215,11 @@ func (c *apiClient) seedTopLevel(entry SeedEntry, path string) (*SeedResult, err
 	// Idempotency: for client credentials, check by name
 	if entry.Kind == kindClientCredential {
 		if name, _ := entry.Data["name"].(string); name != "" {
-			if existingID := c.findExistingClientCredential(name); existingID != "" {
+			existingID, err := c.findExistingClientCredential(name)
+			if err != nil {
+				return nil, err
+			}
+			if existingID != "" {
 				log.Info("  %s already exists: %s (skipping)", entry.Kind, existingID)
 				return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: existingID}, nil
 			}
@@ -1223,7 +1242,11 @@ func (c *apiClient) seedUsabilityFeedback(entry SeedEntry) (*SeedResult, error) 
 	if clientID == "" || surface == "" {
 		return nil, fmt.Errorf("usability_feedback seed needs client_id and surface")
 	}
-	if existingID := c.findExistingUsabilityFeedback(clientID, surface); existingID != "" {
+	existingID, err := c.findExistingUsabilityFeedback(clientID, surface)
+	if err != nil {
+		return nil, err
+	}
+	if existingID != "" {
 		log.Info("  usability feedback already exists: %s (skipping)", existingID)
 		return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: existingID}, nil
 	}
@@ -1234,31 +1257,12 @@ func (c *apiClient) seedUsabilityFeedback(entry SeedEntry) (*SeedResult, error) 
 	return &SeedResult{Ref: entry.Ref, Kind: entry.Kind, ID: id}, nil
 }
 
-func (c *apiClient) findExistingUsabilityFeedback(clientID, surface string) string {
-	result, status, err := c.apiRequest("GET", "/usability_feedback?limit=100", nil)
-	if err != nil || status >= 300 {
-		return ""
-	}
-	items, ok := result["items"].([]any)
-	if !ok {
-		return ""
-	}
-	for _, item := range items {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		if gotClient, _ := m["client_id"].(string); gotClient != clientID {
-			continue
-		}
-		if gotSurface, _ := m["surface"].(string); gotSurface != surface {
-			continue
-		}
-		if id, ok := extractID(m["id"]); ok {
-			return id
-		}
-	}
-	return ""
+func (c *apiClient) findExistingUsabilityFeedback(clientID, surface string) (string, error) {
+	return c.findIDInList("/usability_feedback", "items", "id", func(m map[string]any) bool {
+		gotClient, _ := m["client_id"].(string)
+		gotSurface, _ := m["surface"].(string)
+		return gotClient == clientID && gotSurface == surface
+	})
 }
 
 func (c *apiClient) seedMetadata(entry SeedEntry, refs RefMap) (*SeedResult, error) {
@@ -1461,7 +1465,8 @@ func (c *apiClient) captureAuditEntryIDs(refs RefMap, threatModelID string) {
 		// model's own trail. Poll briefly rather than concluding "no entries".
 		var id string
 		for attempt := range auditCaptureAttempts {
-			if id = c.findFirstIDHTTP(path, capture.ItemsKey); id != "" {
+			// Best-effort: a listing that cannot be read counts as empty.
+			if id, _ = c.findFirstID(path, capture.ItemsKey); id != "" {
 				break
 			}
 			if attempt < auditCaptureAttempts-1 {
