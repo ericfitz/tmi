@@ -1134,6 +1134,8 @@ auth:
         for extra, path in (
             ("oauth: {providers: {google: {client_secret: leak-me}}}", "oauth.providers.google.client_secret"),
             ("cache: {url: 'rediss://:leak-me@host:6379'}", "cache.url"),
+            ("secrets: {vault_token: leak-me}", "secrets.vault_token"),
+            ("extra: {api_key: [leak-me]}", "extra.api_key[0]"),
         ):
             with self.subTest(path), mock.patch.object(deploy, "log_error") as err, \
                  self.assertRaises(SystemExit):
@@ -1141,6 +1143,13 @@ auth:
             message = err.call_args.args[0]
             self.assertIn(path, message)
             self.assertNotIn("leak-me", message)
+
+    def test_invalid_yaml_stops_the_deploy_without_printing_it(self):
+        with mock.patch.object(deploy, "log_error") as err, self.assertRaises(SystemExit) as stop:
+            deploy.config_without_secrets('auth:\n  jwt:\n    secret: "leak-me" x\n')
+        self.assertNotIn("leak-me", err.call_args.args[0])
+        self.assertIn("line 3", err.call_args.args[0])
+        self.assertEqual(stop.exception.code, 1)
 
 
 class TestTeardownCoversWorkloads(unittest.TestCase):

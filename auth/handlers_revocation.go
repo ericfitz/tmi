@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -405,8 +404,9 @@ func (h *Handlers) IntrospectToken(c *gin.Context) {
 
 // strictJSONBindForRevoke binds JSON request body with strict field validation.
 // Rejects requests containing unknown fields to prevent mass assignment vulnerabilities.
-// Also validates that required fields are present, rejects duplicate keys, and rejects
-// trailing garbage after the JSON object.
+// Also validates that required fields are present and rejects trailing garbage after
+// the JSON object. Duplicate keys never get here: StrictJSONValidationMiddleware
+// rejects them on every route.
 func strictJSONBindForRevoke(c *gin.Context, target any) string {
 	// Read body
 	body, err := io.ReadAll(c.Request.Body)
@@ -417,11 +417,6 @@ func strictJSONBindForRevoke(c *gin.Context, target any) string {
 	// Empty body check
 	if len(body) == 0 {
 		return "Request body is required"
-	}
-
-	// Check for duplicate keys in JSON (Go's json.Decoder silently overwrites duplicates)
-	if errMsg := detectDuplicateJSONKeys(body); errMsg != "" {
-		return errMsg
 	}
 
 	// Use strict decoder that rejects unknown fields
@@ -459,39 +454,5 @@ func strictJSONBindForRevoke(c *gin.Context, target any) string {
 		}
 	}
 
-	return ""
-}
-
-// detectDuplicateJSONKeys checks for duplicate keys at the root of a JSON object.
-// Go's standard json.Decoder silently overwrites duplicate keys with the last value,
-// which can lead to unexpected behavior or security issues. The message never
-// quotes the input: it is returned to the client and the body holds credentials.
-func detectDuplicateJSONKeys(data []byte) string {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return "" // the main decoder reports syntax and type errors
-	}
-
-	keys := make(map[string]bool)
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return ""
-		}
-		key, ok := token.(string)
-		if !ok {
-			return ""
-		}
-		if keys[key] {
-			return "Invalid JSON: duplicate key"
-		}
-		keys[key] = true
-
-		// Skip the whole value, so nothing inside it is taken for a key.
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil {
-			return ""
-		}
-	}
 	return ""
 }

@@ -312,7 +312,7 @@ _CONFIG_SECRET_PATHS = (
     ("database", "url"),
     ("database", "redis", "password"),
 )
-_SECRET_KEY_RE = re.compile(r"(secret|password|private_key|api_key|encryption_key)$")
+_SECRET_KEY_RE = re.compile(r"(secret|password|token|_key)(\[\d+\])*$")
 _URL_CREDENTIALS_RE = re.compile(r"://[^/\s@]*:[^/\s@]+@")
 
 
@@ -332,7 +332,13 @@ def config_without_secrets(config_text: str) -> str:
     """The dev config as YAML without its bootstrap secrets, for the ConfigMap.
 
     Exits, naming the keys but never the values, if any other secret remains."""
-    config = yaml.safe_load(config_text) or {}
+    try:
+        config = yaml.safe_load(config_text) or {}
+    except yaml.YAMLError as exc:
+        # The parser's message quotes the offending line, which may hold a secret.
+        mark = getattr(exc, "problem_mark", None)
+        log_error(f"{CONFIG_FILE} is not valid YAML" + (f" (line {mark.line + 1})" if mark else ""))
+        sys.exit(1)
     for *parents, leaf in _CONFIG_SECRET_PATHS:
         node = config
         for key in parents:
@@ -716,8 +722,8 @@ def seed_tmi_secret_keys(cluster_target: str = "docker-desktop", db: str = "post
             continue
         val = make()
         if not val:
-            log_warn(f"could not derive {key}; not seeded into Secret/tmi-secrets")
-            continue
+            log_error(f"could not derive {key}, which tmi-server requires; check database.url in {CONFIG_FILE}")
+            sys.exit(1)
         data[key] = base64.b64encode(val.encode()).decode()
     if not data:
         return

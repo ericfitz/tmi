@@ -1,24 +1,26 @@
 package auth
 
 import (
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 )
 
-func TestDetectDuplicateJSONKeys(t *testing.T) {
-	const duplicate = "Invalid JSON: duplicate key"
-	for name, tc := range map[string]struct{ body, want string }{
-		"two fields share a value (#1255)": {`{"token":"x","client_id":"same","client_secret":"same"}`, ""},
-		"value equals a later key":         {`{"token":"client_id","client_id":"a"}`, ""},
-		"key repeated inside a value":      {`{"token":{"token":1},"client_id":["token","token"]}`, ""},
-		"duplicate key":                    {`{"token":"s3cret","token":"s3cret"}`, duplicate},
-		"duplicate after a nested value":   {`{"token":{"a":[1]},"client_id":"a","token":"b"}`, duplicate},
-		"not an object":                    {`["token","token"]`, ""},
-		"malformed":                        {`{"token":`, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, detectDuplicateJSONKeys([]byte(tc.body)))
-		})
+// TestStrictJSONBindForRevoke_FieldsMayShareAValue covers #1255: equal values
+// were rejected as a "duplicate key", quoting the client secret back.
+func TestStrictJSONBindForRevoke_FieldsMayShareAValue(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/oauth2/revoke",
+		strings.NewReader(`{"token":"x","client_id":"same","client_secret":"same"}`))
+	var req struct {
+		Token        string `json:"token"`
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
 	}
+
+	assert.Empty(t, strictJSONBindForRevoke(c, &req))
+	assert.Equal(t, "same", req.ClientSecret)
 }

@@ -395,7 +395,7 @@ func updateSAMLUserOnLogin(ctx context.Context, r samlUserResolver, user User, u
 	user.ModifiedAt = now
 
 	if userInfo.Name != "" && user.Name != userInfo.Name && (!userInfo.NameSynthesized || user.Name == "") {
-		logger.Info("Updating user name from SAML assertion: %s -> %s", user.Name, userInfo.Name)
+		logger.Info("Updating user name from SAML assertion: user=%s", user.InternalUUID)
 		user.Name = userInfo.Name
 	}
 

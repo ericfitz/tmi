@@ -92,9 +92,9 @@ existing ones: the JWT secret is random per cluster (`auth.jwt.secret` in
 only takes effect after you remove `TMI_DATABASE_URL` from the Secret. `dev-up`
 stops if anything else in `config-development.yml` looks like a secret.
 
-Operational settings, including the OAuth callback allowlist that authorizes browser origins such as `http://<node1>:30081/*`, live in the
-`system_settings` table and are read at request time (#419). To authorize a new
-origin:
+Operational settings, including the OAuth callback allowlist that authorizes
+browser origins such as `http://<node1>:30081/*`, live in the `system_settings`
+table and are read at request time (#419). To authorize a new origin:
 
 ```bash
 uv run scripts/set-server-setting.py --help    # PUT /admin/settings/auth.oauth.client_callback_allowlist
