@@ -125,6 +125,8 @@ type assertionOpts struct {
 	subjectNameIDs string
 	// subjectConfirmation overrides the default bearer SubjectConfirmation.
 	subjectConfirmation string
+	// attributeStatement is the raw XML of an AttributeStatement, if any.
+	attributeStatement string
 }
 
 const goodNameID = `<saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">alice@example.com</saml:NameID>`
@@ -151,6 +153,7 @@ func assertionXML(o assertionOpts) string {
 			ts(-time.Minute), ts(5*time.Minute), testSPEntityID)
 	}
 	b.WriteString(`<saml:AuthnStatement AuthnInstant="` + ts(0) + `"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`)
+	b.WriteString(o.attributeStatement)
 	b.WriteString(`</saml:Assertion>`)
 	return b.String()
 }
@@ -404,6 +407,31 @@ func TestParseResponse_ForeignPlusRealNameIDRejected(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseNoPanic(t, f.provider, f.signedResponse(t, assertionOpts{subjectNameIDs: ids})); err == nil {
 				t.Fatal("assertion with foreign NameID alongside real NameID accepted")
+			}
+		})
+	}
+}
+
+func TestParseResponse_ForeignNamespaceAttributesRejected(t *testing.T) {
+	f := newSpoofFixture(t)
+	const good = `<saml:Attribute Name="mail"><saml:AttributeValue>alice@example.com</saml:AttributeValue></saml:Attribute>`
+	cases := map[string]struct {
+		statement string
+		ok        bool
+	}{
+		"saml namespace":     {`<saml:AttributeStatement>` + good + `</saml:AttributeStatement>`, true},
+		"foreign XML inside": {`<saml:AttributeStatement><saml:Attribute Name="x"><saml:AttributeValue><AttributeValue xmlns="urn:other"/></saml:AttributeValue></saml:Attribute></saml:AttributeStatement>`, true},
+		"foreign statement":  {`<AttributeStatement xmlns="urn:evil">` + good + `</AttributeStatement>`, false},
+		"foreign attribute":  {`<saml:AttributeStatement>` + good + `<Attribute xmlns="urn:evil" Name="mail"/></saml:AttributeStatement>`, false},
+		"foreign value":      {`<saml:AttributeStatement><saml:Attribute Name="mail"><AttributeValue xmlns="urn:evil">victim@example.com</AttributeValue></saml:Attribute></saml:AttributeStatement>`, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			opts := assertionOpts{subjectNameIDs: goodNameID, attributeStatement: c.statement}
+			for kind, response := range map[string]string{"signed": f.signedResponse(t, opts), "encrypted": f.encryptedResponse(t, opts)} {
+				if _, err := parseNoPanic(t, f.provider, response); (err == nil) != c.ok {
+					t.Fatalf("%s: accepted=%t, want %t (err: %v)", kind, err == nil, c.ok, err)
+				}
 			}
 		})
 	}

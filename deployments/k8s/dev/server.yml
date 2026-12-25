@@ -1,8 +1,7 @@
 # NOTE: config-development.yml is delivered to this Deployment as a ConfigMap
-# (not a Secret). This is intended for LOCAL dev clusters only. Never put real
-# production secrets in config-development.yml — the prod-context guard in
-# scripts/lib/deploy.py (via devenv.py) blocks deploying to non-local contexts,
-# but treat this as plaintext.
+# (not a Secret), without its bootstrap secrets: scripts/lib/deploy.py removes
+# the JWT secret, database URL and Redis password (they arrive as env vars from
+# Secrets) and refuses to deploy if anything else looks like a secret (#1217).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -82,6 +81,11 @@ spec:
             - name: TMI_REDIS_PASSWORD
               valueFrom:
                 secretKeyRef: { name: tmi-secrets, key: TMI_REDIS_PASSWORD }
+            # JWT signing secret (#1217): random per dev cluster, seeded by deploy.py.
+            - name: TMI_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: tmi-secrets, key: TMI_JWT_SECRET } }
+            - name: TMI_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: tmi-secrets, key: TMI_DATABASE_URL } }
             # Settings-at-rest encryption keyring (#547, rotated by tmi-rotator #965).
             # Only the key is required: the id defaults to 1 and the previous pair exists
             # only mid-rotation. The three optional ones may be absent (an existing AWS

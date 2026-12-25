@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ericfitz/tmi/auth/saml"
+	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -162,4 +165,23 @@ func TestUpdateSAMLUserOnLogin_GuardsAndTiers(t *testing.T) {
 		assert.Equal(t, "alice@corp.example", resolver.updatedUsers[0].Email)
 		assert.Equal(t, "Alice B. Real", resolver.updatedUsers[0].Name)
 	})
+}
+
+// TestUpdateSAMLUserOnLogin_LogsNoValues covers #1140 for profile updates.
+func TestUpdateSAMLUserOnLogin_LogsNoValues(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, slogging.Initialize(slogging.Config{Level: slogging.LogLevelDebug, LogDir: dir, MaxSizeMB: 1, MaxBackups: 1, MaxAgeDays: 1}))
+	t.Cleanup(func() { _ = slogging.Initialize(slogging.Config{Level: slogging.LogLevelDebug, IsDev: true}) })
+
+	stored := User{InternalUUID: "u-1", Provider: "okta", ProviderUserID: "sub-1", Email: "old@corp.example", Name: "Old Name"}
+	_, err := updateSAMLUserOnLogin(context.Background(), &fakeSAMLUserResolver{}, stored,
+		&saml.UserInfo{ID: "sub-1", Email: "new@corp.example", Name: "New Name"}, samlMatchProviderID)
+	require.NoError(t, err)
+
+	logged, err := os.ReadFile(filepath.Join(dir, "tmi.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(logged), "user=u-1")
+	for _, value := range []string{"corp.example", "Old Name", "New Name"} {
+		assert.NotContains(t, string(logged), value)
+	}
 }

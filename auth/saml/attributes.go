@@ -195,13 +195,13 @@ func applyWellKnownFallbacks(userInfo *UserInfo, attributeMap map[string][]strin
 		if v := firstWellKnownValue(attributeMap, wellKnownEmailAttributes); v != "" {
 			userInfo.Email = v
 			userInfo.EmailVerified = true
-			logger.Debug("SAML email populated from well-known fallback: %s", v)
+			logger.Debug("SAML email populated from well-known fallback")
 		}
 	}
 	if userInfo.Name == "" {
 		if v := firstWellKnownValue(attributeMap, wellKnownNameAttributes); v != "" {
 			userInfo.Name = v
-			logger.Debug("SAML name populated from well-known fallback: %s", v)
+			logger.Debug("SAML name populated from well-known fallback")
 		}
 	}
 	if userInfo.GivenName == "" {
@@ -224,7 +224,7 @@ func applyWellKnownFallbacks(userInfo *UserInfo, attributeMap map[string][]strin
 	if userInfo.Name == "" {
 		if v := firstWellKnownValue(attributeMap, ambiguousNameAttributes); v != "" && !strings.Contains(v, "@") {
 			userInfo.Name = v
-			logger.Debug("SAML name populated from ambiguous well-known fallback: %s", v)
+			logger.Debug("SAML name populated from ambiguous well-known fallback")
 		}
 	}
 }
@@ -276,13 +276,13 @@ func ExtractUserInfo(assertion *saml.Assertion, config *SAMLConfig) (*UserInfo, 
 	// Extract attributes from the assertion
 	attributeMap := buildAttributeMap(assertion)
 
-	// DEBUG: Log all received SAML attributes for troubleshooting
+	// DEBUG: Log the names (never the values) of all received SAML attributes.
 	// This helps diagnose attribute mapping issues with different IdPs
 	logger := slogging.Get()
 	logger.Debug("SAML attribute extraction starting for provider: %s", config.ID)
 	logger.Debug("SAML assertion contains %d attributes", len(attributeMap))
 	for attrName, attrValues := range attributeMap {
-		logger.Debug("SAML attribute: %s = %v", attrName, attrValues)
+		logger.Debug("SAML attribute: %s (%d values)", attrName, len(attrValues))
 	}
 	if config.AttributeMapping != nil {
 		logger.Debug("SAML configured attribute mappings:")
@@ -309,9 +309,9 @@ func ExtractUserInfo(assertion *saml.Assertion, config *SAMLConfig) (*UserInfo, 
 	applyEmailFallback(userInfo, config)
 	applyNameFallback(userInfo)
 
-	// DEBUG: Log extracted user info
-	logger.Debug("SAML extracted UserInfo: ID=%s, IDType=%s, Email=%s, Name=%s, GivenName=%s, FamilyName=%s",
-		userInfo.ID, userInfo.IDType, userInfo.Email, userInfo.Name, userInfo.GivenName, userInfo.FamilyName)
+	// DEBUG: Log which user info fields were populated, not their values
+	logger.Debug("SAML extracted UserInfo: IDType=%s, has_id=%t, has_email=%t, email_synthesized=%t, name_synthesized=%t, groups=%d",
+		userInfo.IDType, userInfo.ID != "", userInfo.Email != "", userInfo.EmailSynthesized, userInfo.NameSynthesized, len(userInfo.Groups))
 
 	return userInfo, nil
 }

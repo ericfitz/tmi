@@ -1,14 +1,13 @@
 # NOTE: config-development.yml is delivered to this Deployment as a ConfigMap
-# (not a Secret). This is intended for LOCAL dev clusters only. Never put real
-# production secrets in config-development.yml — the prod-context guard in
-# scripts/lib/deploy.py (via devenv.py) blocks deploying to non-local contexts,
-# but treat this as plaintext.
+# (not a Secret), without its bootstrap secrets: scripts/lib/deploy.py removes
+# the JWT secret, database URL and Redis password (they arrive as env vars from
+# Secrets) and refuses to deploy if anything else looks like a secret (#1217).
 #
 # Oracle variant: uses localhost:5000/tmi-server-oracle:dev and mounts the
 # tmi-oracle-wallet Secret at /wallet (read-only). The Oracle container entrypoint
 # reads /wallet/wallet.zip, extracts it to /tmp/wallet, and sets TNS_ADMIN and
 # TMI_ORACLE_WALLET_LOCATION automatically — do NOT set those env vars here.
-# The DB DSN comes from config-development.yml (database.url) via the ConfigMap.
+# The DB DSN comes from Secret/tmi-oracle-db (TMI_DATABASE_URL).
 #
 # KEEP IN SYNC with server.yml (the Postgres counterpart): the two differ ONLY
 # in the image ref and the wallet volume/mount. Mirror any change to the shared
@@ -65,6 +64,9 @@ spec:
             - name: TMI_REDIS_PASSWORD
               valueFrom:
                 secretKeyRef: { name: tmi-secrets, key: TMI_REDIS_PASSWORD }
+            # JWT signing secret (#1217): random per dev cluster, seeded by deploy.py.
+            - name: TMI_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: tmi-secrets, key: TMI_JWT_SECRET } }
             # Settings encryption, as in server.yml: without the key the Oracle dev
             # server ran with encryption off and POST /admin/settings/reencrypt
             # returned 409 (#1358). deploy.py seeds the key for both databases.
@@ -109,9 +111,9 @@ spec:
             # Oracle ADB connection. In-cluster the pod cannot see the host's
             # scripts/oci-env.sh, so devenv.py packs TMI_DATABASE_URL + ORACLE_PASSWORD
             # into the tmi-oracle-db Secret (deploy.py create_oracle_db_secret) and we
-            # surface them here. TMI_DATABASE_URL (oracle://...) 12-factor-overrides the
-            # postgres database.url in config-development.yml; ORACLE_PASSWORD is the ADB
-            # user password (auth/db/gorm.go). Without these the pod would dial postgres.
+            # surface them here. TMI_DATABASE_URL (oracle://...) is the server's only
+            # database URL (the ConfigMap has none); ORACLE_PASSWORD is the ADB
+            # user password (auth/db/gorm.go). Without these the pod does not start.
             # NOTE: the tmi-oracle-db Secret carries a LIVE ADB credential
             # (database URL + ORACLE_PASSWORD). Local kind dev only; never apply
             # to a non-local context (deploy.py _guard_context blocks that), and

@@ -131,7 +131,7 @@ func (h *Handlers) InitiateSAMLLogin(c *gin.Context, providerID string, clientCa
 			samlErrorJSON(c, http.StatusInternalServerError, errcode.SAMLInitError, "Failed to initiate SAML authentication")
 			return
 		}
-		logger.Info("Stored SAML callback URL for relay state: %s -> %s", relayState, *clientCallback)
+		logger.Info("Stored SAML callback URL: provider_id=%s", providerID)
 	}
 
 	// Redirect to IdP
@@ -368,7 +368,7 @@ func (h *Handlers) ProcessSAMLLogout(c *gin.Context, providerID string, samlRequ
 	ctx := c.Request.Context()
 	if logoutReq.NameID != nil {
 		nameID := logoutReq.NameID.Value
-		logger.Info("Processing SAML logout for NameID: %s", nameID)
+		logger.Info("Processing SAML logout: provider_id=%s", providerID)
 
 		// Try to find the user by email (assuming NameID is email)
 		user, err := h.service.GetUserByEmail(ctx, nameID)
@@ -379,7 +379,7 @@ func (h *Handlers) ProcessSAMLLogout(c *gin.Context, providerID string, samlRequ
 				// Log but don't fail the logout
 			}
 		} else {
-			logger.Warn("User not found for SAML logout NameID: %s", nameID)
+			logger.Warn("No user found for SAML logout: provider_id=%s", providerID)
 		}
 	}
 

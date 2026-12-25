@@ -334,8 +334,8 @@ func processSAMLUser(ctx context.Context, r samlUserResolver, userInfo *saml.Use
 	// matched it, so reject instead of returning the existing account.
 	if user, err := r.GetUserByEmail(ctx, userInfo.Email); err == nil {
 		if user.Provider != "" {
-			logger.Warn("SAML cross-provider email match rejected: email=%s, existing_provider=%s, attempted_provider=%s",
-				userInfo.Email, user.Provider, providerID)
+			logger.Warn("SAML cross-provider email match rejected: user=%s, existing_provider=%s, attempted_provider=%s",
+				user.InternalUUID, user.Provider, providerID)
 			return nil, errCrossProviderConflict
 		}
 
@@ -395,7 +395,7 @@ func updateSAMLUserOnLogin(ctx context.Context, r samlUserResolver, user User, u
 	user.ModifiedAt = now
 
 	if userInfo.Name != "" && user.Name != userInfo.Name && (!userInfo.NameSynthesized || user.Name == "") {
-		logger.Info("Updating user name from SAML assertion: %s -> %s", user.Name, userInfo.Name)
+		logger.Info("Updating user name from SAML assertion: user=%s", user.InternalUUID)
 		user.Name = userInfo.Name
 	}
 
@@ -407,7 +407,7 @@ func updateSAMLUserOnLogin(ctx context.Context, r samlUserResolver, user User, u
 	// email, and a synthesized email must never replace a real one.
 	strongMatch := match == samlMatchProviderID
 	if strongMatch && userInfo.Email != "" && !userInfo.EmailSynthesized && user.Email != userInfo.Email {
-		logger.Info("Updating user email from SAML assertion: %s -> %s", user.Email, userInfo.Email)
+		logger.Info("Updating user email from SAML assertion: user=%s", user.InternalUUID)
 		user.Email = userInfo.Email
 	}
 

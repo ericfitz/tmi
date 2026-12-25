@@ -216,12 +216,14 @@ func (p *SAMLProvider) ParseResponse(samlResponse string) (*saml.Assertion, erro
 		return p.serviceProvider.ParseXMLResponse(decodedResponse, []string{}, emptyURL)
 	})
 	if err != nil {
-		// crewjam/saml wraps validation errors in InvalidResponseError which returns
-		// a generic "Authentication failed" from Error(). Extract PrivateErr for diagnostics.
-		logger := slogging.Get()
+		// crewjam/saml wraps validation errors in InvalidResponseError, whose
+		// Error() is a generic "Authentication failed". Log only the category:
+		// the response XML carries identity attributes, and PrivateErr quotes
+		// values taken from the response (#1140).
 		var ire *saml.InvalidResponseError
 		if errors.As(err, &ire) {
-			logger.Error("SAML response validation failed - PrivateErr: %v, Response (first 500 chars): %.500s", ire.PrivateErr, ire.Response)
+			slogging.Get().Error("SAML response validation failed: provider=%s category=%q",
+				p.config.ID, responseErrorCategory(ire.PrivateErr))
 		}
 		return nil, fmt.Errorf("failed to validate SAML response: %w", err)
 	}
