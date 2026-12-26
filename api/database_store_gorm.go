@@ -1818,7 +1818,7 @@ func (s *GormDiagramStore) Create(item DfdDiagram, idSetter func(DfdDiagram, str
 }
 
 // update runs the diagram content write inside one retryable transaction,
-// CAS-guarded first when expectedVersion is non-nil (#594).
+// after bumping version; expectedVersion guards it unless it is VersionWildcard (#594).
 //
 // Contract: callers must stamp ModifiedAt (UpdateTimestamps) before calling.
 // The stored modified_at is exactly the caller's value, so a stale value is
@@ -1827,7 +1827,7 @@ func (s *GormDiagramStore) Create(item DfdDiagram, idSetter func(DfdDiagram, str
 // unversioned writes can commit in the opposite order to their stamps and
 // modified_at can step back by milliseconds; versioned (If-Match) writes are
 // unaffected.
-func (s *GormDiagramStore) update(ctx context.Context, id string, item DfdDiagram, expectedVersion *int) (int, error) {
+func (s *GormDiagramStore) update(ctx context.Context, id string, item DfdDiagram, expectedVersion int) (int, error) {
 	if err := validateDiagramCells(item.Cells); err != nil {
 		return 0, err
 	}
@@ -1914,13 +1914,16 @@ func (s *GormDiagramStore) update(ctx context.Context, id string, item DfdDiagra
 	// same UUID-generation idempotency reason as ThreatModelStore.Create.
 	var newVersion int
 	err = authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
-		if expectedVersion != nil {
-			v, casErr := CheckAndBumpVersion(ctx, tx, models.Diagram{}.TableName(), id, *expectedVersion)
-			if casErr != nil {
-				return casErr
-			}
-			newVersion = v
+		// Every write bumps version, so a later save carrying an older one is
+		// refused (#1388).
+		v, casErr := CheckAndBumpVersion(ctx, tx, models.Diagram{}.TableName(), id, expectedVersion)
+		if errors.Is(casErr, dberrors.ErrNotFound) {
+			return ErrDiagramNotFound
 		}
+		if casErr != nil {
+			return casErr
+		}
+		newVersion = v
 
 		result := tx.Model(&models.Diagram{}).Where("id = ?", id).Updates(updates)
 		if result.Error != nil {
@@ -1943,16 +1946,16 @@ func (s *GormDiagramStore) update(ctx context.Context, id string, item DfdDiagra
 	return newVersion, err
 }
 
-// Update modifies an existing diagram using GORM
+// Update modifies an existing diagram using GORM, whatever its version
 func (s *GormDiagramStore) Update(ctx context.Context, id string, item DfdDiagram) error {
-	_, err := s.update(ctx, id, item, nil)
+	_, err := s.update(ctx, id, item, VersionWildcard)
 	return err
 }
 
 // UpdateWithVersion updates a diagram guarded by a same-transaction
 // optimistic-lock CAS (#594).
 func (s *GormDiagramStore) UpdateWithVersion(ctx context.Context, id string, item DfdDiagram, expectedVersion int) (int, error) {
-	return s.update(ctx, id, item, &expectedVersion)
+	return s.update(ctx, id, item, expectedVersion)
 }
 
 // Delete removes a diagram using GORM.

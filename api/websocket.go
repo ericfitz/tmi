@@ -329,17 +329,18 @@ func (h *WebSocketHub) UpdateDiagram(diagramID string, updateFunc func(DfdDiagra
 	// Save to database. WebSocket update path uses context.Background()
 	// because the hub's UpdateDiagram does not currently accept a context;
 	// changing that signature would cascade to every WS handler. See #334.
-	var lockVersion int
+	// An unversioned write goes through the same method to learn the new version.
+	version := VersionWildcard
 	if expectedVersion != nil {
-		if vstore, ok := DiagramStore.(versionedDiagramUpdater); ok {
-			v, casErr := vstore.UpdateWithVersion(context.Background(), diagramID, updatedDiagram, *expectedVersion)
-			if casErr != nil {
-				return nil, casErr
-			}
-			lockVersion = v
-		} else if err := DiagramStore.Update(context.Background(), diagramID, updatedDiagram); err != nil {
-			return nil, fmt.Errorf("failed to update diagram %s: %w", diagramID, err)
+		version = *expectedVersion
+	}
+	var lockVersion int
+	if vstore, ok := DiagramStore.(versionedDiagramUpdater); ok {
+		v, casErr := vstore.UpdateWithVersion(context.Background(), diagramID, updatedDiagram, version)
+		if casErr != nil {
+			return nil, casErr
 		}
+		lockVersion = v
 	} else if err := DiagramStore.Update(context.Background(), diagramID, updatedDiagram); err != nil {
 		return nil, fmt.Errorf("failed to update diagram %s: %w", diagramID, err)
 	}

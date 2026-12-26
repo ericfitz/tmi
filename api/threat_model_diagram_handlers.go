@@ -382,13 +382,15 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 		HandleRequestError(c, StoreErrorToRequestError(err, "Diagram not found", "Failed to update diagram"))
 		return
 	}
-	if result.LockVersion > 0 {
-		SetETagHeader(c, result.LockVersion)
-	}
-
 	RecordAuditUpdate(c, "updated", threatModelId, "diagram", diagramId, preState, result.UpdatedDiagram)
 
 	invalidateThreatModelCaches(c, threatModelId)
+
+	// Set after the audit record, so a version bump alone is not a change.
+	if result.LockVersion > 0 {
+		SetETagHeader(c, result.LockVersion)
+		result.UpdatedDiagram.Version = responseVersion(result.LockVersion)
+	}
 
 	c.JSON(http.StatusOK, result.UpdatedDiagram)
 }
@@ -550,13 +552,15 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 		HandleRequestError(c, StoreErrorToRequestError(err, "Diagram not found", "Failed to update diagram"))
 		return
 	}
-	if result.LockVersion > 0 {
-		SetETagHeader(c, result.LockVersion)
-	}
-
 	RecordAuditUpdate(c, "patched", threatModelId, "diagram", diagramId, preState, result.UpdatedDiagram)
 
 	invalidateThreatModelCaches(c, threatModelId)
+
+	// Set after the audit record, so a version bump alone is not a change.
+	if result.LockVersion > 0 {
+		SetETagHeader(c, result.LockVersion)
+		result.UpdatedDiagram.Version = responseVersion(result.LockVersion)
+	}
 
 	c.JSON(http.StatusOK, result.UpdatedDiagram)
 }
