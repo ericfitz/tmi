@@ -156,6 +156,65 @@ func TestFindOrCreateUser_SameProviderEmailMatch(t *testing.T) {
 	assert.Equal(t, 0, resolver.createCalls)
 }
 
+// Tier 2 — the row is already bound to a different provider_user_id: MUST
+// reject, even with a verified email.
+func TestFindOrCreateUser_SameProviderDifferentIDRejected(t *testing.T) {
+	existing := User{
+		InternalUUID:   "uuid-google-alice",
+		Provider:       "google",
+		ProviderUserID: "google-123",
+		Email:          "alice@example.com",
+		EmailVerified:  true,
+	}
+	resolver := &fakeUserResolver{byProviderAndEmail: &existing, byEmail: &existing}
+
+	user, match, err := findOrCreateUserWithResolver(context.Background(), newTestGinContext(), resolver,
+		"google", "google-999", "alice@example.com", "Mallory", true)
+
+	require.ErrorIs(t, err, errCrossProviderConflict)
+	assert.Equal(t, userMatchCrossProviderConflict, match)
+	assert.Empty(t, user.InternalUUID, "must not return a user bound to another provider ID")
+	assert.Equal(t, 0, resolver.createCalls)
+}
+
+// Tier 2 — a concurrent login of the same identity created the row after this
+// request's tier 1 lookup: same provider_user_id, so it is the same user.
+func TestFindOrCreateUser_ProviderEmailMatchSameIDAccepted(t *testing.T) {
+	existing := User{
+		InternalUUID:   "uuid-ms-alice",
+		Provider:       "microsoft",
+		ProviderUserID: "ms-123",
+		Email:          "alice@example.com",
+	}
+	resolver := &fakeUserResolver{byProviderAndEmail: &existing}
+
+	user, match, err := findOrCreateUserWithResolver(context.Background(), newTestGinContext(), resolver,
+		"microsoft", "ms-123", "alice@example.com", "Alice", false)
+
+	require.NoError(t, err)
+	assert.Equal(t, userMatchProviderID, match)
+	assert.Equal(t, existing.InternalUUID, user.InternalUUID)
+}
+
+// Tier 2 — a pending row (no provider_user_id) MUST NOT be claimed with an
+// email the provider has not verified.
+func TestFindOrCreateUser_PendingUserUnverifiedEmailRejected(t *testing.T) {
+	pending := User{
+		InternalUUID: "uuid-github-alice",
+		Provider:     "github",
+		Email:        "alice@example.com",
+	}
+	resolver := &fakeUserResolver{byProviderAndEmail: &pending, byEmail: &pending}
+
+	user, match, err := findOrCreateUserWithResolver(context.Background(), newTestGinContext(), resolver,
+		"github", "github-456", "alice@example.com", "Mallory", false)
+
+	require.ErrorIs(t, err, errUnverifiedEmailMatch)
+	assert.Equal(t, userMatchNone, match)
+	assert.Empty(t, user.InternalUUID, "must not return a pending user without a verified email")
+	assert.Equal(t, 0, resolver.createCalls)
+}
+
 // Tier 3 — sparse-record completion (verified email): binds the user.
 func TestFindOrCreateUser_SparseRecordVerifiedEmailBinds(t *testing.T) {
 	sparse := User{

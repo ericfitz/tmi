@@ -189,7 +189,7 @@ func (p *TestProvider) GetUserInfo(ctx context.Context, accessToken string) (*Us
 		return &UserInfo{
 			ID:            username,
 			Email:         email,
-			EmailVerified: false, // Test provider emails are not verified
+			EmailVerified: true, // the address is derived from the username, in a domain this provider owns
 			Name:          displayName,
 			Locale:        "en-US", // Default to US English for test provider
 		}, nil
@@ -207,7 +207,7 @@ func (p *TestProvider) GetUserInfo(ctx context.Context, accessToken string) (*Us
 	return &UserInfo{
 		ID:            username,
 		Email:         email,
-		EmailVerified: false, // Test provider emails are not verified
+		EmailVerified: true, // the address is derived from the username, in a domain this provider owns
 		Name:          fmt.Sprintf("Test User %08d", randomNum),
 		Locale:        "en-US", // Default to US English for test provider
 	}, nil
