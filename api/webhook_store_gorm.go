@@ -52,7 +52,7 @@ func (s *GormWebhookSubscriptionStore) List(ctx context.Context, offset, limit i
 	defer s.mutex.RUnlock()
 
 	var subs []models.WebhookSubscription
-	query := s.db.WithContext(ctx).Order("created_at DESC")
+	query := s.db.WithContext(ctx).Order("created_at DESC, id ASC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
@@ -81,7 +81,7 @@ func (s *GormWebhookSubscriptionStore) ListByOwner(ctx context.Context, ownerID 
 	defer s.mutex.RUnlock()
 
 	var subs []models.WebhookSubscription
-	query := s.db.WithContext(ctx).Where("owner_internal_uuid = ?", ownerID).Order("created_at DESC")
+	query := s.db.WithContext(ctx).Where("owner_internal_uuid = ?", ownerID).Order("created_at DESC, id ASC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
@@ -107,7 +107,7 @@ func (s *GormWebhookSubscriptionStore) ListByThreatModel(ctx context.Context, th
 	defer s.mutex.RUnlock()
 
 	var subs []models.WebhookSubscription
-	query := s.db.WithContext(ctx).Where("threat_model_id = ?", threatModelID).Order("created_at DESC")
+	query := s.db.WithContext(ctx).Where("threat_model_id = ?", threatModelID).Order("created_at DESC, id ASC")
 	if limit > 0 {
 		query = query.Limit(limit)
 	}
@@ -134,7 +134,7 @@ func (s *GormWebhookSubscriptionStore) ListActiveByOwner(ctx context.Context, ow
 
 	var subs []models.WebhookSubscription
 	if err := s.db.WithContext(ctx).Where("owner_internal_uuid = ? AND status = ?", ownerID, "active").
-		Order("created_at DESC").Find(&subs).Error; err != nil {
+		Order("created_at DESC, id ASC").Find(&subs).Error; err != nil {
 		return nil, dberrors.Classify(err)
 	}
 
@@ -157,7 +157,7 @@ func (s *GormWebhookSubscriptionStore) ListActiveByEventType(ctx context.Context
 
 	var subs []models.WebhookSubscription
 	if err := s.db.WithContext(ctx).Where(ColumnMap(s.db.Name(), map[string]any{"status": "active"})).
-		Order("created_at DESC").Find(&subs).Error; err != nil {
+		Order("created_at DESC, id ASC").Find(&subs).Error; err != nil {
 		return nil, dberrors.Classify(err)
 	}
 

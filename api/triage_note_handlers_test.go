@@ -153,10 +153,6 @@ func (m *mockSurveyResponseStoreForTriageNotes) GetAuthorization(_ context.Conte
 	return nil, nil
 }
 
-func (m *mockSurveyResponseStoreForTriageNotes) UpdateAuthorization(_ context.Context, _ uuid.UUID, _ []Authorization) error {
-	return nil
-}
-
 func (m *mockSurveyResponseStoreForTriageNotes) HasAccess(_ context.Context, _ uuid.UUID, _ string, _ AuthorizationRole) (bool, error) {
 	return true, nil
 }

@@ -75,7 +75,7 @@ func (r *GormClientCredentialRepository) ListByOwner(ctx context.Context, ownerU
 	var gormCreds []models.ClientCredential
 	result := r.db.WithContext(ctx).
 		Where("owner_uuid = ?", ownerUUID.String()).
-		Order("created_at DESC").
+		Order("created_at DESC, id ASC").
 		Find(&gormCreds)
 
 	if result.Error != nil {

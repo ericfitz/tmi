@@ -117,6 +117,30 @@ func TestGormUserRepository_GetByEmail_Found(t *testing.T) {
 	assert.True(t, found.EmailVerified)
 }
 
+func TestGormUserRepository_GetByEmail_CaseInsensitive(t *testing.T) {
+	tdb := db.MustCreateTestDB(t)
+	defer tdb.Cleanup()
+
+	repo := NewGormUserRepository(tdb.DB)
+
+	user := &User{
+		Provider:       "google",
+		ProviderUserID: "google-mixed",
+		Email:          "Mixed.Case@Example.COM",
+		Name:           "Mixed Case",
+	}
+	created, err := repo.Create(context.Background(), user)
+	require.NoError(t, err)
+
+	found, err := repo.GetByEmail(context.Background(), "mixed.case@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, created.InternalUUID, found.InternalUUID)
+
+	foundByProvider, err := repo.GetByProviderAndEmail(context.Background(), "google", "MIXED.CASE@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, created.InternalUUID, foundByProvider.InternalUUID)
+}
+
 func TestGormUserRepository_GetByEmail_NotFound(t *testing.T) {
 	tdb := db.MustCreateTestDB(t)
 	defer tdb.Cleanup()

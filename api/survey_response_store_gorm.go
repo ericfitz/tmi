@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // splitCommaValues splits a comma-separated string into trimmed, non-empty values.
@@ -48,7 +47,6 @@ type SurveyResponseStore interface {
 
 	// Authorization operations
 	GetAuthorization(ctx context.Context, id uuid.UUID) ([]Authorization, error)
-	UpdateAuthorization(ctx context.Context, id uuid.UUID, authorization []Authorization) error
 
 	// Check access
 	HasAccess(ctx context.Context, id uuid.UUID, userInternalUUID string, requiredRole AuthorizationRole) (bool, error)
@@ -545,7 +543,7 @@ func (s *GormSurveyResponseStore) List(ctx context.Context, limit, offset int, f
 	result := query.
 		Preload("Owner").
 		Preload("Template").
-		Order("created_at DESC").
+		Order("created_at DESC, id ASC").
 		Limit(limit).
 		Offset(offset).
 		Find(&modelList)
@@ -661,72 +659,6 @@ func (s *GormSurveyResponseStore) UpdateStatus(ctx context.Context, id uuid.UUID
 // GetAuthorization retrieves authorization entries for a response
 func (s *GormSurveyResponseStore) GetAuthorization(ctx context.Context, id uuid.UUID) ([]Authorization, error) {
 	return s.loadAuthorization(ctx, id.String())
-}
-
-// UpdateAuthorization updates authorization entries for a response
-func (s *GormSurveyResponseStore) UpdateAuthorization(ctx context.Context, id uuid.UUID, authorization []Authorization) error {
-	logger := slogging.Get()
-
-	err := authdb.WithRetryableGormTransaction(ctx, s.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
-		// T14 (#354): serialize concurrent ACL writes by row-locking the
-		// parent survey response. See updateAuthorizationTx in
-		// database_store_gorm.go for the equivalent guard on threat models.
-		if err := tx.
-			Clauses(clause.Locking{Strength: "UPDATE"}).
-			First(&models.SurveyResponse{}, "id = ?", id.String()).Error; err != nil {
-			return dberrors.Classify(fmt.Errorf("acquiring row lock on survey response %s: %w", id, err))
-		}
-
-		// Delete existing entries
-		if err := tx.Where("survey_response_id = ?", id.String()).Delete(&models.SurveyResponseAccess{}).Error; err != nil {
-			return dberrors.Classify(err)
-		}
-
-		// Create new entries
-		for _, auth := range authorization {
-			access := models.SurveyResponseAccess{
-				SurveyResponseID: models.DBVarchar(id.String()),
-				SubjectType:      models.DBVarchar(string(auth.PrincipalType)),
-				Role:             models.DBVarchar(string(auth.Role)),
-			}
-
-			switch auth.PrincipalType {
-			case AuthorizationPrincipalTypeUser:
-				user, err := findUserByReference(tx, auth.Provider, auth.ProviderId, authorizationEmail(auth))
-				if err != nil {
-					if errors.Is(err, ErrUserNotFound) {
-						return fmt.Errorf("authorization subject: %w", ErrInvalidAuthorizationSubject)
-					}
-					return err
-				}
-				userUUID := string(user.InternalUUID)
-				access.UserInternalUUID = models.NewNullableDBVarchar(&userUUID)
-			case AuthorizationPrincipalTypeGroup:
-				groupUUID, err := resolveGroupUUID(tx, auth.ProviderId, &auth.Provider)
-				if err != nil {
-					if errors.Is(err, ErrGroupNotFound) {
-						return fmt.Errorf("authorization subject: %w", ErrInvalidAuthorizationSubject)
-					}
-					return err
-				}
-				access.GroupInternalUUID = models.NewNullableDBVarchar(&groupUUID)
-			default:
-				return fmt.Errorf("authorization subject: unsupported principal_type: %w", ErrInvalidAuthorizationSubject)
-			}
-
-			if err := tx.Create(&access).Error; err != nil {
-				return dberrors.Classify(err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
-	logger.Info("Updated authorization for survey response: id=%s, entries=%d", id, len(authorization))
-
-	return nil
 }
 
 // HasAccess checks if a user has the required access to a response
@@ -1065,5 +997,3 @@ func (s *GormSurveyResponseStore) loadMetadata(ctx context.Context, responseID s
 func (s *GormSurveyResponseStore) saveMetadata(ctx context.Context, responseID string, metadata []Metadata) error {
 	return saveEntityMetadata(s.db.WithContext(ctx), "survey_response", responseID, metadata)
 }
-
-// userModelToAPI converts a database User model to an API User

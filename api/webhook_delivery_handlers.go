@@ -610,8 +610,13 @@ func ListMyWebhookDeliveries(c *gin.Context, params ListMyWebhookDeliveriesParam
 			visible = append(visible, all[i])
 		}
 	}
-	// Newest first: callers want their current jobs, not the oldest history
-	sort.Slice(visible, func(i, j int) bool { return visible[i].CreatedAt.After(visible[j].CreatedAt) })
+	// Newest first, with ID ascending as tiebreaker for deterministic pagination
+	sort.Slice(visible, func(i, j int) bool {
+		if !visible[i].CreatedAt.Equal(visible[j].CreatedAt) {
+			return visible[i].CreatedAt.After(visible[j].CreatedAt)
+		}
+		return visible[i].ID.String() < visible[j].ID.String()
+	})
 	total := len(visible)
 	end := min(offset+limit, total)
 	page := []WebhookDeliveryRecord{}

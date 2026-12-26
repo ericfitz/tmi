@@ -64,14 +64,9 @@ func EnrichAuthorizationEntry(ctx context.Context, db *gorm.DB, auth *Authorizat
 				Message: "provider_id does not match a known user; provide the user's email to add someone who has not signed in",
 			}
 		}
-		if err := createPendingUser(ctx, db, auth.Provider, email); err != nil {
+		user, err = createPendingUser(ctx, db, auth.Provider, email)
+		if err != nil {
 			return err
-		}
-		user, err = findUserByReference(tx, auth.Provider, "", email)
-		if errors.Is(err, ErrUserNotFound) {
-			// The insert hit a unique index other than idx_users_sparse_email.
-			logger.Error("Pending user missing after create: provider=%s", auth.Provider)
-			return ServerError("Failed to create user record")
 		}
 	}
 	if err != nil {
@@ -96,29 +91,44 @@ func EnrichAuthorizationEntry(ctx context.Context, db *gorm.DB, auth *Authorizat
 	return nil
 }
 
-// createPendingUser creates a user known only by provider and email. Their
-// first login binds provider_user_id. Call it outside a transaction: PostgreSQL
-// aborts the transaction on a duplicate, so the caller could not read the row.
-func createPendingUser(ctx context.Context, db *gorm.DB, provider, email string) error {
+// createPendingUser creates a user known only by provider and email and
+// returns the persisted row. Their first login binds provider_user_id. Call it
+// outside a transaction: PostgreSQL aborts the transaction on a duplicate, so
+// the duplicate recovery read could not run inside one.
+func createPendingUser(ctx context.Context, db *gorm.DB, provider, email string) (*models.User, error) {
 	logger := slogging.Get()
 	user := models.User{
 		Provider: models.DBVarchar(provider),
 		Email:    models.DBVarchar(email),
 		Name:     models.DBVarchar(email),
 	}
-	err := dberrors.Classify(db.WithContext(ctx).Create(&user).Error)
+	tx := db.WithContext(ctx)
+	insertErr := tx.Create(&user).Error
+	err := dberrors.Classify(insertErr)
 	if errors.Is(err, dberrors.ErrDuplicate) {
 		// A concurrent request created the same pending user
-		// (idx_users_sparse_email, #720). The caller reads the user back.
+		// (idx_users_sparse_email, #720). Read that row back.
 		logger.Debug("Pending user already created by a concurrent request: provider=%s", provider)
-		return nil
+		existing, lookupErr := findUserByReference(tx, provider, "", email)
+		if lookupErr == nil {
+			return existing, nil
+		}
+		if errors.Is(lookupErr, ErrUserNotFound) {
+			// The insert hit another unique constraint (or the competing row
+			// vanished before the read). Surface the duplicate as 409 rather
+			// than a 500.
+			logger.Warn("Pending user duplicate could not be read back: provider=%s, err=%v", provider, insertErr)
+			return nil, StoreErrorToRequestError(err, "User not found", "Failed to create user record")
+		}
+		logger.Error("Failed to look up pending user after duplicate: %v", lookupErr)
+		return nil, StoreErrorToRequestError(lookupErr, "User not found", "Failed to lookup user")
 	}
 	if err != nil {
 		logger.Error("Failed to create pending user: %v", err)
-		return StoreErrorToRequestError(err, "User not found", "Failed to create user record")
+		return nil, StoreErrorToRequestError(err, "User not found", "Failed to create user record")
 	}
 	logger.Info("Created pending user: provider=%s, internal_uuid=%s", provider, user.InternalUUID)
-	return nil
+	return &user, nil
 }
 
 // EnrichAuthorizationList enriches all authorization entries in a list

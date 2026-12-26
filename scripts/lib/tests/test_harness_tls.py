@@ -257,5 +257,99 @@ class TestRunPgStopsOnTLSFailure(unittest.TestCase):
         nats.assert_not_called()
 
 
+class TestEnsureRedis(unittest.TestCase):
+    """ensure_redis must report real start/inspect errors instead of blaming a
+    stale plaintext container when no container was started or inspected (#1379)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.root, ignore_errors=True))
+        self.tls = self.root / rit.TEST_TLS_DIR
+
+    def _run(self, side_effect):
+        with mock.patch.object(rit.subprocess, "run", side_effect=side_effect), \
+                mock.patch.object(rit, "log_error") as log_error:
+            ok = rit.ensure_redis(self.root, self.tls)
+        errors = [str(c) for c in log_error.call_args_list]
+        return ok, errors
+
+    def test_start_failure_without_container_reports_start_error_not_stale_plaintext(self):
+        def fake_run(cmd, **kwargs):
+            if "manage-redis.py" in " ".join(cmd):
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "Unable to find image 'tmi/tmi-redis:latest' locally\n"
+                )
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "Error: No such object: tmi-redis-test\n"
+                )
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        ok, errors = self._run(fake_run)
+        self.assertFalse(ok)
+        self.assertTrue(any("Unable to find image" in e for e in errors), errors)
+        self.assertFalse(any("stale plaintext" in e for e in errors), errors)
+
+    def test_inspect_failure_reports_inspect_error_not_stale_plaintext(self):
+        def fake_run(cmd, **kwargs):
+            if "manage-redis.py" in " ".join(cmd):
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "Cannot connect to the Docker daemon\n"
+                )
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        ok, errors = self._run(fake_run)
+        self.assertFalse(ok)
+        self.assertTrue(any("Cannot connect to the Docker daemon" in e for e in errors), errors)
+        self.assertFalse(any("stale plaintext" in e for e in errors), errors)
+
+    def test_existing_plaintext_container_reports_stale_plaintext(self):
+        def fake_run(cmd, **kwargs):
+            if "manage-redis.py" in " ".join(cmd):
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(cmd, 0, "--appendonly yes\n", "")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        ok, errors = self._run(fake_run)
+        self.assertFalse(ok)
+        self.assertTrue(any("stale plaintext test Redis container" in e for e in errors), errors)
+
+    def test_port_conflict_reports_foreign_listener_not_stale_plaintext(self):
+        def fake_run(cmd, **kwargs):
+            if "manage-redis.py" in " ".join(cmd):
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "Bind for 127.0.0.1:6380 failed: port is already allocated\n"
+                )
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(cmd, 0, "/tls/redis.conf\n", "")
+            if cmd[:2] == ["docker", "port"]:
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[0] == "lsof":
+                return subprocess.CompletedProcess(cmd, 0, "redis-ser 12345 user 6u IPv4 LISTEN\n", "")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        ok, errors = self._run(fake_run)
+        self.assertFalse(ok)
+        self.assertTrue(any("foreign Redis" in e and "redis-ser" in e for e in errors), errors)
+        self.assertFalse(any("stale plaintext" in e for e in errors), errors)
+
+    def test_tls_container_publishing_expected_port_succeeds(self):
+        def fake_run(cmd, **kwargs):
+            if "manage-redis.py" in " ".join(cmd):
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if cmd[:2] == ["docker", "inspect"]:
+                return subprocess.CompletedProcess(cmd, 0, "/tls/redis.conf\n", "")
+            if cmd[:2] == ["docker", "port"]:
+                return subprocess.CompletedProcess(cmd, 0, "127.0.0.1:6380\n", "")
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        ok, errors = self._run(fake_run)
+        self.assertTrue(ok)
+        self.assertEqual(errors, [])
+
+
 if __name__ == "__main__":
     unittest.main()

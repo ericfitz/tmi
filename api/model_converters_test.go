@@ -9,7 +9,25 @@ import (
 )
 
 func TestUserModelToAPI(t *testing.T) {
-	t.Run("converts all fields", func(t *testing.T) {
+	t.Run("uses provider_user_id when set", func(t *testing.T) {
+		providerUserID := "google-sub-123"
+		model := &models.User{
+			Email:          "alice@example.com",
+			Name:           "Alice",
+			Provider:       "google",
+			ProviderUserID: models.NewNullableDBVarchar(&providerUserID),
+		}
+
+		result := userModelToAPI(model)
+
+		assert.Equal(t, UserPrincipalType(AuthorizationPrincipalTypeUser), result.PrincipalType)
+		assert.Equal(t, "google", result.Provider)
+		assert.Equal(t, "google-sub-123", result.ProviderId)
+		assert.Equal(t, "Alice", result.DisplayName)
+		assert.Equal(t, openapi_types.Email("alice@example.com"), result.Email)
+	})
+
+	t.Run("falls back to email when provider_user_id is empty", func(t *testing.T) {
 		model := &models.User{
 			Email:    "alice@example.com",
 			Name:     "Alice",

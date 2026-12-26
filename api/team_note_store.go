@@ -298,7 +298,7 @@ func (s *GormTeamNoteStore) List(ctx context.Context, teamID string, offset, lim
 
 	// Get paginated results
 	var records []models.TeamNoteRecord
-	if err := query.Order("created_at DESC").
+	if err := query.Order("created_at DESC, id ASC").
 		Offset(offset).
 		Limit(limit).
 		Find(&records).Error; err != nil {
