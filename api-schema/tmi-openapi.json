@@ -2543,6 +2543,41 @@
                 "attrs": {
                   "type": "object",
                   "description": "Visual attributes for port rendering (e.g., text visibility, circle styling)"
+                },
+                "label": {
+                  "type": "object",
+                  "description": "Optional text label displayed on the port",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "Label text content",
+                      "maxLength": 256,
+                      "pattern": "^[^\\x00-\\x1F]*$"
+                    },
+                    "position": {
+                      "type": "object",
+                      "description": "Port label position configuration",
+                      "required": [
+                        "name"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "enum": [
+                            "outside",
+                            "inside",
+                            "top",
+                            "bottom",
+                            "left",
+                            "right"
+                          ],
+                          "description": "Port label position relative to the port"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
                 }
               }
             },
