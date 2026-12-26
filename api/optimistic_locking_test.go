@@ -694,10 +694,9 @@ func TestGormThreatModelStore_UpdateWithVersion_SameTxAtomicity(t *testing.T) {
 	})
 }
 
-// TestCheckAndBumpVersion_WildcardReadBackNonTransientStays409 pins the
-// #581 1b half that #775 keeps: a read failure that is neither not-found nor
-// transient still maps to ErrVersionMismatch (409), never a bare 500.
-func TestCheckAndBumpVersion_WildcardReadBackNonTransientStays409(t *testing.T) {
+// A failed version read is not a version conflict: the caller gets the database
+// error or the cancellation, not ErrVersionMismatch (#1388).
+func TestCheckAndBumpVersion_WildcardReadFailureIsNotAMismatch(t *testing.T) {
 	db, _ := setupThreatModelAliasTestDB(t)
 	id := uuid.New().String()
 	tm := &models.ThreatModel{
@@ -711,17 +710,23 @@ func TestCheckAndBumpVersion_WildcardReadBackNonTransientStays409(t *testing.T) 
 	}
 	require.NoError(t, db.Create(tm).Error)
 
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := CheckAndBumpVersion(canceled, db, "threat_models", id, VersionWildcard)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotErrorIs(t, err, ErrVersionMismatch)
+
+	readFailure := errors.New("ORA-00942: table or view does not exist")
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:inject_readback_odd", func(tx *gorm.DB) {
 		if _, ok := tx.Statement.Dest.(*sql.NullInt64); ok {
-			tx.Error = errors.New("ORA-00942: table or view does not exist")
+			tx.Error = readFailure
 		}
 	}))
 	t.Cleanup(func() {
 		_ = db.Callback().Query().Remove("test:inject_readback_odd")
 	})
 
-	_, err := CheckAndBumpVersion(context.Background(), db, "threat_models", id, VersionWildcard)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrVersionMismatch), "got: %v", err)
-	assert.False(t, dberrors.IsRetryable(err))
+	_, err = CheckAndBumpVersion(context.Background(), db, "threat_models", id, VersionWildcard)
+	require.ErrorIs(t, err, readFailure)
+	assert.NotErrorIs(t, err, ErrVersionMismatch)
 }

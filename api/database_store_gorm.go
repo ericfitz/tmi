@@ -1809,6 +1809,8 @@ func (s *GormDiagramStore) CreateWithThreatModel(item DfdDiagram, threatModelID 
 		}
 	}
 
+	// The column default GORM wrote back, not anything the caller passed in.
+	item.Version = responseVersion(diagram.Version)
 	return item, nil
 }
 
@@ -1819,6 +1821,8 @@ func (s *GormDiagramStore) Create(item DfdDiagram, idSetter func(DfdDiagram, str
 
 // update runs the diagram content write inside one retryable transaction,
 // after bumping version; expectedVersion guards it unless it is VersionWildcard (#594).
+// Writers that collide inside the SERIALIZABLE transaction are retried; if the
+// retries run out they get a transient error (503), not a version mismatch.
 //
 // Contract: callers must stamp ModifiedAt (UpdateTimestamps) before calling.
 // The stored modified_at is exactly the caller's value, so a stale value is

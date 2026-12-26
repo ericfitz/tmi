@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ericfitz/tmi/api/models"
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -69,6 +71,9 @@ func TestDiagramSave_VersionContract(t *testing.T) {
 		r.ServeHTTP(w, req)
 		return w
 	}
+	r.POST("/threat_models/:threat_model_id/diagrams", func(c *gin.Context) {
+		h.CreateDiagram(c, c.Param("threat_model_id"))
+	})
 	const put = `{"name":"put","type":"DFD-1.0.0","cells":[]}`
 	const patch = `[{"op":"replace","path":"/name","value":"patched"}]`
 
@@ -90,6 +95,48 @@ func TestDiagramSave_VersionContract(t *testing.T) {
 		}
 	})
 
+	t.Run("create returns version 1", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/threat_models/"+tmID+"/diagrams", strings.NewReader(`{"name":"new","type":"DFD-1.0.0"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var got DfdDiagram
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		require.NotNil(t, got.Version)
+		assert.EqualValues(t, 1, *got.Version)
+	})
+
+	t.Run("rollback returns the stored version", func(t *testing.T) {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+		rollback := func(id string, change string, snapshot []byte) {
+			entry := &AuditEntryResponse{ObjectID: id, ThreatModelID: tmID, ObjectType: models.ObjectTypeDiagram, ChangeType: change}
+			restored, err := (&AuditHandler{}).performRollback(c, entry, snapshot)
+			require.NoError(t, err)
+			got, err := ds.Get(restored["id"].(string))
+			require.NoError(t, err)
+			assert.EqualValues(t, *got.Version, restored["version"], change)
+		}
+		d := createStampedDiagram(t, ds, tmID)
+		id := d.Id.String()
+		version := int32(99)
+		d.Version = &version
+		snapshot, err := json.Marshal(d)
+		require.NoError(t, err)
+		require.NoError(t, ds.Update(context.Background(), id, d))
+		rollback(id, models.ChangeTypeUpdated, snapshot) // update
+		require.NoError(t, ds.SoftDelete(context.Background(), id))
+		rollback(id, models.ChangeTypeDeleted, snapshot) // undelete, then update
+		require.NoError(t, ds.HardDelete(id))
+		// Recreate: the row gets a new ID (not this issue), so only the
+		// reported version can be checked here.
+		entry := &AuditEntryResponse{ObjectID: id, ThreatModelID: tmID, ObjectType: models.ObjectTypeDiagram, ChangeType: models.ChangeTypeDeleted}
+		restored, err := (&AuditHandler{}).performRollback(c, entry, snapshot)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, restored["version"], "recreate")
+	})
+
 	t.Run("live edit makes the old version stale", func(t *testing.T) {
 		id := createStampedDiagram(t, ds, tmID).Id.String()
 		cellID := uuid.New()
@@ -108,4 +155,39 @@ func TestDiagramSave_VersionContract(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, got.Cells, 1)
 	})
+}
+
+type failingDiagramStore struct {
+	DiagramStoreInterface
+	err error
+}
+
+func (s failingDiagramStore) UpdateWithVersion(context.Context, string, DfdDiagram, int) (int, error) {
+	return 0, s.err
+}
+
+func (s failingDiagramStore) Update(context.Context, string, DfdDiagram) error { return s.err }
+
+// The rollback operation documents 503 and 404, and no 409.
+func TestAuditRollback_MapsStoreErrors(t *testing.T) {
+	orig := DiagramStore
+	t.Cleanup(func() { DiagramStore = orig })
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+	id := uuid.New()
+	snapshot, err := json.Marshal(DfdDiagram{Id: &id, Name: "d", Type: DfdDiagramTypeDFD100, Cells: []DfdDiagram_Cells_Item{}})
+	require.NoError(t, err)
+
+	for storeErr, status := range map[error]int{
+		ErrVersionMismatch:    http.StatusServiceUnavailable,
+		dberrors.ErrTransient: http.StatusServiceUnavailable,
+		ErrDiagramNotFound:    http.StatusNotFound,
+	} {
+		DiagramStore = failingDiagramStore{err: storeErr}
+		_, err = (&AuditHandler{}).performRollback(c, &AuditEntryResponse{ObjectID: id.String(),
+			ObjectType: models.ObjectTypeDiagram, ChangeType: models.ChangeTypeUpdated}, snapshot)
+		var reqErr *RequestError
+		require.ErrorAs(t, err, &reqErr, "%v", storeErr)
+		assert.Equal(t, status, reqErr.Status, "%v", storeErr)
+	}
 }

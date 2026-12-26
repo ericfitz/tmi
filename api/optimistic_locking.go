@@ -166,9 +166,7 @@ func SetETagHeader(c *gin.Context, version int) {
 // Errors:
 //   - dberrors.ErrNotFound  if the row with id does not exist.
 //   - ErrVersionMismatch    if the row exists but version != expected. Under
-//     VersionWildcard this is also returned (instead of a bare classified
-//     error) when the bump committed but the read-back could not confirm the
-//     resulting version — see the wildcard branch below for why.
+//     VersionWildcard only when other writers kept winning the race.
 //   - other GORM errors are returned wrapped via dberrors.Classify.
 //
 // Concurrent writers race on this single UPDATE: the first to commit wins and
@@ -282,29 +280,10 @@ func casFromCurrentVersion(ctx context.Context, db *gorm.DB, tableName, id strin
 		// becoming an unclassified scan error (#581 finding 1c).
 		read := db.WithContext(ctx).Table(tableName).Where("id = ?", id).Pluck("version", &current)
 		if read.Error != nil {
-			classified := dberrors.Classify(read.Error)
-			if errors.Is(classified, dberrors.ErrNotFound) {
-				return 0, dberrors.ErrNotFound
-			}
-			// A transient fault (ADB blip, connection reset) is returned
-			// classified so the enclosing WithRetryableGormTransaction retries
-			// it; mapping it to ErrVersionMismatch here hid it from the retry
-			// loop and turned a recoverable blip into a spurious 409 (#775).
-			// If retries exhaust, every caller routes the ErrTransient through
-			// StoreErrorToRequestError to the documented 503.
-			if dberrors.IsRetryable(classified) {
-				return 0, classified
-			}
-			// Anything else (permission oddity, schema drift) must not be
-			// returned bare: it would reach HandleRequestError's else-branch
-			// and become an undocumented, policy-violating 500 (#581 1b).
-			//
-			// Unlike the old read-back this happens BEFORE anything is written,
-			// so there is no committed bump to reconcile — we simply could not
-			// establish the current version, which leaves the caller's view
-			// unverifiable. 409's refetch-and-retry is documented for every
-			// operation reaching this path; no 5xx code is.
-			return 0, ErrVersionMismatch
+			// Nothing has been written yet, and a failed read is not a version
+			// conflict. A transient fault is retried by the enclosing
+			// WithRetryableGormTransaction and ends as 503 (#775, #1388).
+			return 0, dberrors.Classify(read.Error)
 		}
 		if read.RowsAffected == 0 || !current.Valid {
 			return 0, dberrors.ErrNotFound

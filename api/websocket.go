@@ -259,7 +259,7 @@ type UpdateDiagramResult struct {
 	NewVector         int64
 	VectorIncremented bool
 	// LockVersion is the new optimistic-lock version (api/optimistic_locking.go),
-	// set only when expectedVersion was non-nil.
+	// set whenever the store supports versioned writes.
 	LockVersion int
 }
 
@@ -272,8 +272,8 @@ type UpdateDiagramResult struct {
 // 5. Provides thread-safe updates with proper locking
 //
 // expectedVersion, when non-nil, is the caller's optimistic-lock expected
-// version (#385); the CAS then runs in the same transaction as the content
-// write via DiagramStore.UpdateWithVersion (#594).
+// version (#385). Either way the version is bumped in the same transaction as
+// the content write, via UpdateWithVersion (#594, #1388).
 func (h *WebSocketHub) UpdateDiagram(diagramID string, updateFunc func(DfdDiagram) (DfdDiagram, bool, error), updateSource string, excludeUserID string, expectedVersion *int) (*UpdateDiagramResult, error) {
 	// Use dedicated update mutex to prevent race conditions on update_vector
 	h.updateMutex.Lock()
