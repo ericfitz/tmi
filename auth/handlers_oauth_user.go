@@ -28,15 +28,17 @@ type userResolver interface {
 
 // errCrossProviderConflict is returned by findOrCreateUser when a login
 // attempt's email matches an existing user record that is already bound to a
-// different (provider, provider_user_id) pair. Returning this error — instead
+// different (provider, provider_user_id) pair, including the same provider
+// with a different provider_user_id. Returning this error — instead
 // of the matched User — prevents the cross-provider account-takeover scenario
 // described in #290.
 var errCrossProviderConflict = errors.New("cross-provider email conflict")
 
 // errUnverifiedEmailMatch is returned by findOrCreateUser when the only
-// available match would bind a sparse record (no provider) to an email the
-// upstream provider has not marked as verified. Sparse-record completion
-// is a one-way door, so we require a verified email before crossing it.
+// available match would bind a sparse or pending record (no provider, or no
+// provider_user_id) to an email the upstream provider has not marked as
+// verified. Completing such a record is a one-way door, so we require a
+// verified email before crossing it.
 var errUnverifiedEmailMatch = errors.New("email not verified for sparse-record bind")
 
 // isUserNotFound reports whether err represents "no matching row" as opposed
@@ -109,14 +111,13 @@ func (h *Handlers) findOrCreateUser(ctx context.Context, c *gin.Context, provide
 
 // findOrCreateUserWithResolver implements tiered user matching strategy:
 //  1. Provider + Provider ID (strongest) - can update email and name
-//  2. Provider + Email - can update name
+//  2. Provider + Email (pending record only, requires verified email) - can update provider_id and name
 //  3. Email only (sparse record only, requires verified email) - can update provider, provider_id, and name
 //
 // Returns the user, match type, and any error.
 //
-// Security (#290): tier 3 must reject cross-provider matches and unverified-email
-// matches. Returning the existing user in either case would let an attacker who
-// can prove `email=victim@x` via any provider take over the victim's account.
+// Security (#290): tiers 2 and 3 must reject matches bound to another identity
+// and unverified-email matches: an email alone never identifies an account.
 func findOrCreateUserWithResolver(ctx context.Context, c *gin.Context, r userResolver, providerID, providerUserID, email, name string, emailVerified bool) (User, userMatchType, error) {
 	logger := slogging.Get().WithContext(c)
 
@@ -167,8 +168,23 @@ func findOrCreateUserWithResolver(ctx context.Context, c *gin.Context, r userRes
 	// Tier 2: Try to match by provider + email
 	user, err = r.GetUserByProviderAndEmail(ctx, providerID, email)
 	if err == nil {
-		logger.Debug("User matched by provider+email: provider=%s, email=%s, existing_provider_id=%s",
-			providerID, email, user.ProviderUserID)
+		// Only a pending row (created by email, never signed in) can be claimed
+		// here; a row holding a provider_user_id belongs to that identity.
+		if user.ProviderUserID != "" {
+			if user.ProviderUserID == providerUserID {
+				// A concurrent login of this identity created the row after tier 1 looked.
+				return user, userMatchProviderID, nil
+			}
+			logger.Warn("Provider+email match rejected (bound to a different provider_user_id): user=%s, provider=%s",
+				user.InternalUUID, providerID)
+			return User{}, userMatchCrossProviderConflict, errCrossProviderConflict
+		}
+		if !emailVerified {
+			logger.Warn("Pending-user claim rejected (email not verified): user=%s, provider=%s",
+				user.InternalUUID, providerID)
+			return User{}, userMatchNone, errUnverifiedEmailMatch
+		}
+		logger.Debug("Pending user matched by provider+email: user=%s, provider=%s", user.InternalUUID, providerID)
 		return user, userMatchProviderEmail, nil
 	}
 	if !isUserNotFound(err) {
