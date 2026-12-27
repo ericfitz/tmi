@@ -41,6 +41,7 @@ import (
 
 	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/errcode"
+	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -304,6 +305,7 @@ func casFromCurrentVersion(ctx context.Context, db *gorm.DB, tableName, id strin
 			// establish the current version, which leaves the caller's view
 			// unverifiable. 409's refetch-and-retry is documented for every
 			// operation reaching this path; no 5xx code is.
+			slogging.Get().Error("version read failed, returning version mismatch: table=%s, id=%s, error=%v", tableName, id, read.Error)
 			return 0, ErrVersionMismatch
 		}
 		if read.RowsAffected == 0 || !current.Valid {

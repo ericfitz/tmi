@@ -308,7 +308,7 @@ func TestWriteTimestamps_Diagram(t *testing.T) {
 			updated.Name = "d3"
 			updated = *UpdateTimestamps(&updated, false)
 			if withVersion {
-				_, err = diagramStore.UpdateWithVersion(ctx, id, updated, 1)
+				_, err = diagramStore.UpdateWithVersion(ctx, id, updated, 2) // the unversioned write bumped 1 to 2
 			} else {
 				err = diagramStore.Update(ctx, id, updated)
 			}

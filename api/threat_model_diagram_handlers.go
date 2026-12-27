@@ -346,10 +346,10 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 	}
 	updatedDiagram.ColorPalette = normalizedPalette
 
-	// Optimistic locking (T14 / #385). The CAS (when a version is supplied)
-	// runs inside the same transaction as the content write via
+	// Optimistic locking (T14 / #385). The version is checked (when supplied)
+	// and always bumped inside the content write's transaction, via
 	// DiagramStore.UpdateWithVersion, threaded through h.wsHub.UpdateDiagram
-	// (#594).
+	// (#594, #1388).
 	expectedVersion, hasVersion, lockErr := ResolveOptimisticLock(c, nil)
 	if lockErr != nil {
 		HandleRequestError(c, lockErr)
@@ -382,13 +382,15 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 		HandleRequestError(c, StoreErrorToRequestError(err, "Diagram not found", "Failed to update diagram"))
 		return
 	}
-	if result.LockVersion > 0 {
-		SetETagHeader(c, result.LockVersion)
-	}
-
 	RecordAuditUpdate(c, "updated", threatModelId, "diagram", diagramId, preState, result.UpdatedDiagram)
 
 	invalidateThreatModelCaches(c, threatModelId)
+
+	// Set after the audit record, so a version bump alone is not a change.
+	if result.LockVersion > 0 {
+		SetETagHeader(c, result.LockVersion)
+		result.UpdatedDiagram.Version = responseVersion(result.LockVersion)
+	}
 
 	c.JSON(http.StatusOK, result.UpdatedDiagram)
 }
@@ -515,10 +517,10 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 	}
 	modifiedDiagram.ColorPalette = normalizedPalette
 
-	// Optimistic locking (T14 / #385). The CAS (when a version is supplied)
-	// runs inside the same transaction as the content write via
+	// Optimistic locking (T14 / #385). The version is checked (when supplied)
+	// and always bumped inside the content write's transaction, via
 	// DiagramStore.UpdateWithVersion, threaded through h.wsHub.UpdateDiagram
-	// (#594).
+	// (#594, #1388).
 	expectedVersion, hasVersion, lockErr := ResolveOptimisticLock(c, nil)
 	if lockErr != nil {
 		HandleRequestError(c, lockErr)
@@ -550,13 +552,15 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 		HandleRequestError(c, StoreErrorToRequestError(err, "Diagram not found", "Failed to update diagram"))
 		return
 	}
-	if result.LockVersion > 0 {
-		SetETagHeader(c, result.LockVersion)
-	}
-
 	RecordAuditUpdate(c, "patched", threatModelId, "diagram", diagramId, preState, result.UpdatedDiagram)
 
 	invalidateThreatModelCaches(c, threatModelId)
+
+	// Set after the audit record, so a version bump alone is not a change.
+	if result.LockVersion > 0 {
+		SetETagHeader(c, result.LockVersion)
+		result.UpdatedDiagram.Version = responseVersion(result.LockVersion)
+	}
 
 	c.JSON(http.StatusOK, result.UpdatedDiagram)
 }

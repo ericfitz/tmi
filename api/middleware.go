@@ -132,11 +132,12 @@ func CORS(allowedOrigins []string, isDev bool) gin.HandlerFunc {
 			c.Writer.Header().Set("Vary", "Origin")
 		}
 
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, Authorization, Accept, Origin, Cache-Control, Pragma, X-Requested-With")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Content-Length, Accept-Encoding, Authorization, Accept, Origin, Cache-Control, Pragma, X-Requested-With, If-Match")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")
 		// Expose WWW-Authenticate so browser SPAs can read the step-up challenge
-		// (insufficient_user_authentication, max_age) on a 401 cross-origin (#455).
-		c.Writer.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate")
+		// (insufficient_user_authentication, max_age) on a 401 cross-origin (#455),
+		// and ETag so they can version the next save (#1388).
+		c.Writer.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, ETag")
 
 		if c.Request.Method == "OPTIONS" {
 			c.AbortWithStatus(http.StatusNoContent)

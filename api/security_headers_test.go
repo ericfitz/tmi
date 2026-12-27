@@ -392,6 +392,9 @@ func TestCORSMiddleware(t *testing.T) {
 
 		assert.False(t, handlerCalled, "Handler should not be called for OPTIONS request")
 		assert.Equal(t, http.StatusNoContent, w.Code)
+		// #1388: browsers need If-Match to version a save and ETag to learn the version.
+		assert.Contains(t, w.Header().Get("Access-Control-Allow-Headers"), "If-Match")
+		assert.Contains(t, w.Header().Get("Access-Control-Expose-Headers"), "ETag")
 	})
 }
 

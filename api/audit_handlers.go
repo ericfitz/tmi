@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/ericfitz/tmi/api/models"
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/gin-gonic/gin"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -236,8 +238,15 @@ func (h *AuditHandler) performRollback(c *gin.Context, entry *AuditEntryResponse
 	default:
 		return nil, ServerError(fmt.Sprintf("Unsupported object type for rollback: %s", entry.ObjectType))
 	}
-	if err != nil {
-		return restoredMap, err
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrVersionMismatch):
+		// The rollback operation documents no 409.
+		return restoredMap, ServiceUnavailableError("The entity changed during the rollback - please retry")
+	case errors.Is(err, dberrors.ErrNotFound):
+		return restoredMap, NotFoundError("Entity not found")
+	default:
+		return restoredMap, WriteErrorToRequestError(err, "Failed to roll back entity")
 	}
 	// The stored row carries the timestamps the store stamped during the
 	// rollback, not the snapshot's historical ones; report the stored values
@@ -246,11 +255,12 @@ func (h *AuditHandler) performRollback(c *gin.Context, entry *AuditEntryResponse
 	return restoredMap, nil
 }
 
-// rollbackTimes holds the timestamps a rollback's store call stamped on the
-// row, so the response can report what is stored.
+// rollbackTimes holds the server-set values a rollback's store call wrote to
+// the row, so the response can report what is stored.
 type rollbackTimes struct {
 	createdAt  *time.Time
 	modifiedAt *time.Time
+	version    *int32 // diagrams only
 }
 
 // overlay writes the stored timestamps onto the restored entity map.
@@ -260,6 +270,9 @@ func (r rollbackTimes) overlay(restored map[string]interface{}) {
 	}
 	if r.modifiedAt != nil {
 		restored["modified_at"] = *r.modifiedAt
+	}
+	if r.version != nil {
+		restored["version"] = *r.version
 	}
 }
 
@@ -310,14 +323,28 @@ func (h *AuditHandler) rollbackDiagram(ctx context.Context, entry *AuditEntryRes
 	// Stamp a fresh modified_at instead of the snapshot's historical one (#1155).
 	UpdateTimestamps(&diagram, false)
 
-	if entry.ChangeType == models.ChangeTypeDeleted {
-		if err := DiagramStore.Restore(entry.ObjectID); err == nil {
+	// The versioned write reports the version now stored, not the snapshot's.
+	update := func() (rollbackTimes, error) {
+		vstore, ok := DiagramStore.(versionedDiagramUpdater)
+		if !ok {
 			return rollbackResult(nil, diagram.ModifiedAt, DiagramStore.Update(ctx, entry.ObjectID, diagram))
 		}
-		_, err := DiagramStore.CreateWithThreatModel(diagram, entry.ThreatModelID, func(d DfdDiagram, id string) DfdDiagram { return d })
-		return rollbackResult(nil, diagram.ModifiedAt, err)
+		version, err := vstore.UpdateWithVersion(ctx, entry.ObjectID, diagram, VersionWildcard)
+		times, err := rollbackResult(nil, diagram.ModifiedAt, err)
+		times.version = responseVersion(version)
+		return times, err
 	}
-	return rollbackResult(nil, diagram.ModifiedAt, DiagramStore.Update(ctx, entry.ObjectID, diagram))
+
+	if entry.ChangeType == models.ChangeTypeDeleted {
+		if err := DiagramStore.Restore(entry.ObjectID); err == nil {
+			return update()
+		}
+		created, err := DiagramStore.CreateWithThreatModel(diagram, entry.ThreatModelID, func(d DfdDiagram, id string) DfdDiagram { return d })
+		times, err := rollbackResult(nil, diagram.ModifiedAt, err)
+		times.version = created.Version
+		return times, err
+	}
+	return update()
 }
 
 func (h *AuditHandler) rollbackThreat(ctx context.Context, entry *AuditEntryResponse, snapshotData []byte) (rollbackTimes, error) {
