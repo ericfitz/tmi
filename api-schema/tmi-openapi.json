@@ -640,7 +640,7 @@
                 }
               }
             },
-            "description": "List of diagram cells (nodes and edges) following X6 structure",
+            "description": "List of diagram cells (nodes and edges) following X6 structure. Cell IDs must be unique (letter case is ignored), every edge source and target must be a node in the list, and every parent must be a node in the list with no parent loop.",
             "maxItems": 10000
           },
           "version": {
@@ -788,7 +788,7 @@
                 }
               }
             },
-            "description": "List of diagram cells (nodes and edges) following X6 structure",
+            "description": "List of diagram cells (nodes and edges) following X6 structure. Cell IDs must be unique (letter case is ignored), every edge source and target must be a node in the list, and every parent must be a node in the list with no parent loop.",
             "maxItems": 10000
           }
         },
@@ -895,7 +895,7 @@
               "width": {
                 "type": "number",
                 "description": "Width in pixels",
-                "minimum": 40
+                "minimum": 32
               },
               "height": {
                 "type": "number",
@@ -936,7 +936,7 @@
             "description": "ID of the parent cell for nested/grouped nodes (UUID)",
             "nullable": true,
             "maxLength": 36,
-            "pattern": "^$|^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$",
+            "pattern": "^[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*-[0-9a-fA-F]*$",
             "x-omitempty": true
           },
           "children": {
@@ -961,7 +961,7 @@
           "width": {
             "type": "number",
             "description": "Width in pixels (flat format)",
-            "minimum": 40
+            "minimum": 32
           },
           "height": {
             "type": "number",
@@ -976,11 +976,12 @@
           "y": 250,
           "width": 140,
           "height": 70
-        }
+        },
+        "additionalProperties": false
       },
       "Edge": {
         "type": "object",
-        "description": "Diagram edge representing a data flow connection between nodes\n\nFully compatible with X6 Edge objects and supports X6 routing algorithms (manhattan, orth, one_side, metro, er), connector styles (normal, rounded, smooth, jumpover), custom markup, tools, and convenience properties (label, style) for easier integration.",
+        "description": "Diagram edge representing a data flow connection between nodes\n\nFully compatible with X6 Edge objects and supports X6 routing algorithms (manhattan, orth, one_side, metro, er), connector styles (normal, rounded, smooth, jumpover), and custom markers. Members this schema does not declare are rejected.",
         "required": [
           "id",
           "shape",
@@ -1077,7 +1078,8 @@
           "target": {
             "cell": "b00eabcd-e89b-41d4-a716-446655440019"
           }
-        }
+        },
+        "additionalProperties": false
       },
       "ThreatModel": {
         "allOf": [
@@ -2167,9 +2169,9 @@
             "properties": {
               "text": {
                 "type": "string",
-                "description": "Label text content",
+                "description": "Label text content. Line breaks (LF) are allowed; other control characters are not.",
                 "maxLength": 256,
-                "pattern": "^[^\\x00-\\x1F]*$"
+                "pattern": "^[^\\x00-\\x09\\x0B-\\x1F]*$"
               },
               "fontSize": {
                 "type": "number",
@@ -2377,9 +2379,9 @@
                 "properties": {
                   "text": {
                     "type": "string",
-                    "description": "Label text content",
+                    "description": "Label text content. Line breaks (LF) are allowed; other control characters are not.",
                     "maxLength": 256,
-                    "pattern": "^[^\\x00-\\x1F]*$"
+                    "pattern": "^[^\\x00-\\x09\\x0B-\\x1F]*$"
                   },
                   "fontSize": {
                     "type": "number",
@@ -2515,7 +2517,8 @@
                   "type": "object",
                   "description": "Visual attributes for port group rendering (e.g., circle styling)"
                 }
-              }
+              },
+              "additionalProperties": false
             }
           },
           "items": {
@@ -2543,8 +2546,44 @@
                 "attrs": {
                   "type": "object",
                   "description": "Visual attributes for port rendering (e.g., text visibility, circle styling)"
+                },
+                "label": {
+                  "type": "object",
+                  "description": "Label shown next to the port",
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "Label text content. Line breaks (LF) are allowed; other control characters are not.",
+                      "maxLength": 256,
+                      "pattern": "^[^\\x00-\\x09\\x0B-\\x1F]*$"
+                    },
+                    "position": {
+                      "type": "object",
+                      "description": "Placement of the label relative to the port",
+                      "additionalProperties": false,
+                      "required": [
+                        "name"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "description": "Named label placement",
+                          "enum": [
+                            "outside",
+                            "inside",
+                            "top",
+                            "bottom",
+                            "left",
+                            "right"
+                          ]
+                        }
+                      }
+                    }
+                  }
                 }
-              }
+              },
+              "additionalProperties": false
             },
             "maxItems": 1000
           }
@@ -29279,7 +29318,11 @@
                         "y": 100,
                         "width": 120,
                         "height": 60,
-                        "label": "New Process"
+                        "attrs": {
+                          "text": {
+                            "text": "New Process"
+                          }
+                        }
                       }
                     }
                   ]

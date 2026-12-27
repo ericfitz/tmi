@@ -82,14 +82,6 @@ func (n *Node) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("node must have either x/y/width/height properties or position/size objects")
 	}
 
-	// Validate dimensions
-	if n.Size.Width < 40 {
-		return fmt.Errorf("node width must be at least 40 pixels, got %.1f", n.Size.Width)
-	}
-	if n.Size.Height < 30 {
-		return fmt.Errorf("node height must be at least 30 pixels, got %.1f", n.Size.Height)
-	}
-
 	// Populate all other fields
 	n.Angle = temp.Angle
 	n.Attrs = temp.Attrs

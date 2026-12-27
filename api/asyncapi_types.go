@@ -138,8 +138,8 @@ func (op CellOperation) Validate() error {
 	if op.ID == "" {
 		return fmt.Errorf("cell id is required")
 	}
-	if _, err := uuid.Parse(op.ID); err != nil {
-		return fmt.Errorf("cell id must be a valid UUID: %w", err)
+	if !isValidUUIDString(op.ID) {
+		return fmt.Errorf("cell id must be a valid UUID")
 	}
 
 	switch op.Operation {
@@ -157,15 +157,15 @@ func (op CellOperation) Validate() error {
 			return fmt.Errorf("cell data must be either a Node or Edge")
 		}
 
-		if cellID != op.ID {
-			return fmt.Errorf("cell data ID (%s) must match operation ID (%s)", cellID, op.ID)
+		if !strings.EqualFold(cellID, op.ID) {
+			return fmt.Errorf("cell data ID must match operation ID")
 		}
 	case string(Remove):
 		if op.Data != nil {
 			return fmt.Errorf("remove operation should not include cell data")
 		}
 	default:
-		return fmt.Errorf("invalid operation type: %s (must be add, update, or remove)", op.Operation)
+		return fmt.Errorf("invalid operation type (must be add, update, or remove)")
 	}
 
 	return nil
@@ -764,6 +764,7 @@ func (m OperationRejectedMessage) Validate() error {
 		"permission_denied":      true,
 		"invalid_operation_type": true,
 		"empty_operation":        true,
+		"save_failed":            true,
 	}
 	if !validReasons[m.Reason] {
 		return fmt.Errorf("invalid reason code: %s", m.Reason)

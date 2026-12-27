@@ -49,6 +49,9 @@ func sanitizeMetadataValue(value string) (string, error) {
 		return "", err
 	}
 	sanitized := SanitizePlainText(value)
+	if err := refuseHiddenCharacters(sanitized); err != nil {
+		return "", err
+	}
 	return sanitized, nil
 }
 

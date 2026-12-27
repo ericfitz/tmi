@@ -135,6 +135,10 @@ func (h *ThreatModelDiagramHandler) CreateDiagram(c *gin.Context, threatModelId 
 	// Sanitize text fields (defense-in-depth)
 	request.Name = SanitizePlainText(request.Name)
 	request.Description = SanitizeOptionalString(request.Description)
+	if err := refuseHiddenCharacters(request.Name, strFromPtr(request.Description)); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	// Create new diagram
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -299,6 +303,12 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 		return
 	}
 
+	// Check the cells as received, before anything below re-encodes them.
+	if err := validateDiagramCells(updatedDiagram.Cells); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+
 	// Ensure ID matches
 	uuid, err := ParseUUID(diagramId)
 	if err != nil {
@@ -313,9 +323,10 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 	// Sanitize text fields (defense-in-depth)
 	updatedDiagram.Name = SanitizePlainText(updatedDiagram.Name)
 	updatedDiagram.Description = SanitizeOptionalString(updatedDiagram.Description)
-
-	// Normalize cell data to ensure consistent structure (Position/Size structs)
-	NormalizeDiagramCells(updatedDiagram.Cells)
+	if err := refuseHiddenCharacters(updatedDiagram.Name, strFromPtr(updatedDiagram.Description)); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	// Sanitize metadata values (strip HTML, check for injection)
 	if sanitizeErr := SanitizeMetadataSlice(updatedDiagram.Metadata); sanitizeErr != nil {
@@ -467,6 +478,13 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 		return
 	}
 
+	// Check the cells as patched, before any sanitize or normalize call can
+	// re-encode them and drop a member the schema forbids.
+	if err := validateDiagramCells(modifiedDiagram.Cells); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
+
 	// Preserve critical fields that shouldn't change during patching
 	modifiedDiagram.Id = existingDiagram.Id
 	modifiedDiagram.CreatedAt = existingDiagram.CreatedAt
@@ -474,6 +492,10 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 	// Sanitize text fields (defense-in-depth)
 	modifiedDiagram.Name = SanitizePlainText(modifiedDiagram.Name)
 	modifiedDiagram.Description = SanitizeOptionalString(modifiedDiagram.Description)
+	if err := refuseHiddenCharacters(modifiedDiagram.Name, strFromPtr(modifiedDiagram.Description)); err != nil {
+		HandleRequestError(c, err)
+		return
+	}
 
 	// Sanitize metadata values (strip HTML, check for injection)
 	if sanitizeErr := SanitizeMetadataSlice(modifiedDiagram.Metadata); sanitizeErr != nil {
@@ -484,9 +506,6 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 		HandleRequestError(c, sanitizeErr)
 		return
 	}
-
-	// Normalize cell data to ensure consistent structure (Position/Size structs)
-	NormalizeDiagramCells(modifiedDiagram.Cells)
 
 	// Normalize color palette (validate, expand shorthand, lowercase, sort)
 	normalizedPalette, paletteErr := NormalizeColorPalette(modifiedDiagram.ColorPalette)

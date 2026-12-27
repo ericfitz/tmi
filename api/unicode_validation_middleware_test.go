@@ -340,8 +340,8 @@ func TestUnicodeNormalizationMiddleware(t *testing.T) {
 			c.JSON(http.StatusOK, gin.H{"status": "ok"})
 		})
 
-		// Zalgo-style text with 3+ consecutive combining marks
-		body := `{"name": "test` + "\u0300\u0301\u0302" + `value"}`
+		// Zalgo-style text with 4+ consecutive combining marks
+		body := `{"name": "test` + "\u0300\u0301\u0302\u0303" + `value"}`
 		req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -431,7 +431,8 @@ func TestHasProblematicUnicode(t *testing.T) {
 		{"Hangul filler", "test\u3164value", true},
 		{"single combining diacritical", "test\u0300value", false},
 		{"two combining diacriticals", "test\u0300\u0301value", false},
-		{"three combining diacriticals (Zalgo)", "test\u0300\u0301\u0302value", true},
+		{"three combining diacriticals", "test\u0300\u0301\u0302value", false},
+		{"four combining diacriticals (Zalgo)", "test\u0300\u0301\u0302\u0303value", true},
 		{"null byte", "test\x00value", true},
 		{"newline", "test\nvalue", false},
 		{"tab", "test\tvalue", false},

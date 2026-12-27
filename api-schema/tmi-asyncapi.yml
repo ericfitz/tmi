@@ -272,6 +272,9 @@ components:
       description: |
         Server-to-client broadcast of diagram operations. Includes initiating_user to show
         who triggered the operation. Server assigns sequence_number for ordering.
+        The cell operations are the cleaned form the server checked and stored (lower-case operation
+        IDs, NFC-normalized and sanitized cell data, no data on a remove), not the bytes the
+        sender submitted.
       payload:
         $ref: "#/components/schemas/DiagramOperationEventPayload"
       examples:
@@ -742,7 +745,8 @@ components:
         Sent exclusively to the client that originated a diagram operation when
         the server rejects the operation due to validation failure, conflicts,
         or other reasons. This provides explicit feedback to the originating
-        client that their operation was not applied or broadcast.
+        client that their operation was not applied or broadcast. A rejected message
+        changes nothing: none of its cell operations is stored or broadcast.
 
         **Key behaviors:**
         - Only sent to the originating client (never broadcast to others)
@@ -751,13 +755,17 @@ components:
         - May include the sequence number if one was assigned before rejection
 
         **Reason codes:**
-        - `validation_failed`: Operation structure or data failed validation
+        - `validation_failed`: Operation structure or data failed validation: a cell that
+          does not match the Node or Edge schema or holds refused characters, or a result
+          that breaks a structural rule (unique cell IDs, edge endpoints and parents that
+          are nodes in the diagram, no parent loop)
         - `conflict_detected`: Operation conflicts with current diagram state
         - `no_state_change`: Operation would result in no actual state change (idempotent no-op)
         - `diagram_not_found`: Target diagram no longer exists
         - `permission_denied`: User lacks permission for this operation
         - `invalid_operation_type`: Operation type is not recognized
         - `empty_operation`: Operation contains no cell operations
+        - `save_failed`: The change could not be stored
       payload:
         $ref: "#/components/schemas/OperationRejectedPayload"
       examples:
@@ -781,9 +789,10 @@ components:
             operation_id: 789e4567-e89b-12d3-a456-426614174999
             update_vector: 42
             reason: validation_failed
-            message: Cell operation validation failed - cell ID mismatch
-            details: "cell data ID (cell-uuid-1) must match operation ID (cell-uuid-2)"
-            requires_resync: false
+            message: "cell 550e8400-e29b-41d4-a716-446655440000: cell data ID must match operation ID"
+            affected_cells:
+              - 550e8400-e29b-41d4-a716-446655440000
+            requires_resync: true
             timestamp: "2024-01-15T14:32:00Z"
         - name: NoStateChange
           summary: Operation rejected because it would result in no state change
@@ -999,7 +1008,9 @@ components:
               id:
                 type: string
                 format: uuid
-                description: Cell ID for the operation
+                description: |
+                  Cell ID for the operation. For add and update it equals data.id
+                  (letter case is ignored).
               operation:
                 type: string
                 enum: [add, update, remove]
@@ -1020,7 +1031,9 @@ components:
       description: |
         Represents a diagram cell following AntV X6 structure.
         Cells can be either nodes (process, store, actor, etc.) or edges (connectors).
-        See tmi-openapi.json for full Node and Edge schema definitions.
+        The Node and Edge schemas in tmi-openapi.json are the full definitions, including
+        which members belong to which and what each may hold; the server checks every
+        cell against them. A member neither declares is rejected.
       properties:
         id:
           type: string
@@ -1029,10 +1042,49 @@ components:
         shape:
           type: string
           description: Cell type (e.g., process, store, actor, security-boundary for nodes; flow for edges)
+        parent:
+          type: [string, "null"]
+          description: ID of the node containing this node
+        data:
+          type: object
+        position:
+          type: object
+        size:
+          type: object
+        attrs:
+          type: object
+        ports:
+          type: object
+        source:
+          type: object
+        target:
+          type: object
+        defaultLabel:
+          type: object
+        children:
+          type: array
+        labels:
+          type: array
+        vertices:
+          type: array
+        angle:
+          type: number
+        x:
+          type: number
+        y:
+          type: number
+        width:
+          type: number
+        height:
+          type: number
+        router:
+          description: Edge routing algorithm, as in the OpenAPI Edge schema
+        connector:
+          description: Edge connector style, as in the OpenAPI Edge schema
       required:
         - id
         - shape
-      additionalProperties: true
+      additionalProperties: false
 
     PresenterRequestPayload:
       type: object
@@ -1542,6 +1594,7 @@ components:
             - permission_denied
             - invalid_operation_type
             - empty_operation
+            - save_failed
           example: conflict_detected
         message:
           type: string
@@ -1564,8 +1617,9 @@ components:
           type: boolean
           description: |
             Indicates whether the client should perform a full state resync.
-            - true: Conflict detected, client state may be out of sync (send sync_request)
-            - false: Validation or no-op, client state is likely still valid
+            - true: Every rejection except no_state_change; the sender's state may differ
+              from the server's (send sync_request)
+            - false: no_state_change, the client state is still valid
           example: true
         timestamp:
           type: string

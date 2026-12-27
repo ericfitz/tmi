@@ -48,12 +48,8 @@ func UnicodeNormalizationMiddleware() gin.HandlerFunc {
 		// Normalize Unicode to NFC form first, so decomposed legitimate text
 		// (e.g., e + combining acute) is composed before validation.
 		// NFC does not strip zero-width chars, BiDi overrides, or control chars.
-		bodyStr := string(bodyBytes)
-		normalizedStr := norm.NFC.String(bodyStr)
-
-		// Check for problematic Unicode characters on the normalized form.
-		// This catches characters written literally in the body bytes.
-		if hasProblematicUnicode(normalizedStr) {
+		normalizedStr, ok := normalizeAndCheckUnicode(string(bodyBytes))
+		if !ok {
 			logger.Warn("Request contains problematic Unicode characters")
 			c.JSON(http.StatusBadRequest, Error{
 				Error:            ErrorError(unicodeErrorCode(c)),
@@ -63,30 +59,6 @@ func UnicodeNormalizationMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		// The check above scans the body as raw text, where a character written
-		// as a JSON \uXXXX escape is just ASCII -- so every check it performs
-		// could be evaded by escaping the character instead of emitting it
-		// literally. A team name of "Team​Name" was created with a stored
-		// zero-width space while the byte-identical literal form was rejected.
-		// Re-run the same checks on the decoded strings, covering object keys as
-		// well as values (CATS's ZeroWidthCharsInNamesFields injects into keys,
-		// where an unrecognized field is otherwise silently dropped).
-		//
-		// A body that does not parse is left to the normal request validation to
-		// reject; this pass only adds checks, it never accepts.
-		if decoded, ok := decodeJSONForUnicodeScan(normalizedStr); ok {
-			if hasProblematicUnicodeDeep(decoded) {
-				logger.Warn("Request contains problematic Unicode characters in escaped form")
-				c.JSON(http.StatusBadRequest, Error{
-					Error:            ErrorError(unicodeErrorCode(c)),
-					ErrorDescription: "Request contains unsupported Unicode characters (zero-width, bidirectional overrides, excessive combining marks, or control characters)",
-				})
-				c.Abort()
-				return
-			}
-		}
-
-		// Reset the request body with normalized content
 		c.Request.Body = io.NopCloser(bytes.NewBufferString(normalizedStr))
 		c.Request.ContentLength = int64(len(normalizedStr))
 
@@ -94,16 +66,31 @@ func UnicodeNormalizationMiddleware() gin.HandlerFunc {
 	}
 }
 
+// normalizeAndCheckUnicode NFC-normalizes JSON text and reports whether it is
+// free of the characters the service refuses, written literally or as JSON
+// escapes.
+func normalizeAndCheckUnicode(text string) (string, bool) {
+	normalized := norm.NFC.String(text)
+	if hasProblematicUnicode(normalized) {
+		return normalized, false
+	}
+	if decoded, ok := decodeJSONForUnicodeScan(normalized); ok && hasProblematicUnicodeDeep(decoded) {
+		return normalized, false
+	}
+	return normalized, true
+}
+
 // hasProblematicUnicode checks for zero-width characters, bidirectional overrides, and other problematic Unicode.
 // Delegates to the consolidated unicodecheck package.
-// Uses context-aware zero-width checking to allow ZWNJ in Indic scripts and ZWJ in emoji sequences.
+// Zero-width checking is context-aware: joiners and direction marks pass where
+// Indic, Arabic, Hebrew and emoji text needs them.
 func hasProblematicUnicode(s string) bool {
 	return unicodecheck.ContainsDangerousZeroWidthChars(s) ||
 		unicodecheck.ContainsBidiOverrides(s) ||
 		unicodecheck.ContainsHangulFillers(s) ||
 		unicodecheck.ContainsFullwidthStructuralChars(s) ||
 		unicodecheck.ContainsControlChars(s) ||
-		unicodecheck.HasExcessiveCombiningMarks(s, 3)
+		unicodecheck.HasExcessiveCombiningMarks(s, unicodecheck.RefusedCombiningMarkRun)
 }
 
 // decodeJSONForUnicodeScan parses a request body so its strings can be checked
@@ -472,12 +459,13 @@ func validateNoDuplicateKeys(jsonBytes []byte) error {
 	return checkDuplicateKeysRecursive(dec, "")
 }
 
-// checkDuplicateKeysRecursive recursively checks for duplicate keys in JSON
+// checkDuplicateKeysRecursive recursively checks for duplicate keys in JSON.
+// A decoder error is returned: after one, More can stay true forever.
 func checkDuplicateKeysRecursive(dec *json.Decoder, path string) error {
 	// Read opening token
 	t, err := dec.Token()
 	if err != nil {
-		return nil //nolint:nilerr // let json.Unmarshal handle syntax errors
+		return err
 	}
 
 	switch t {
@@ -488,7 +476,7 @@ func checkDuplicateKeysRecursive(dec *json.Decoder, path string) error {
 			// Read key
 			keyToken, err := dec.Token()
 			if err != nil {
-				return nil //nolint:nilerr // let json.Unmarshal handle syntax errors
+				return err
 			}
 
 			key, ok := keyToken.(string)
@@ -511,7 +499,7 @@ func checkDuplicateKeysRecursive(dec *json.Decoder, path string) error {
 			}
 		}
 		// Read closing brace
-		_, _ = dec.Token()
+		_, err = dec.Token()
 
 	case json.Delim('['):
 		// Array - check each element
@@ -521,13 +509,13 @@ func checkDuplicateKeysRecursive(dec *json.Decoder, path string) error {
 			}
 		}
 		// Read closing bracket
-		_, _ = dec.Token()
+		_, err = dec.Token()
 
 	default:
 		// Primitive value - nothing to check
 	}
 
-	return nil
+	return err
 }
 
 // unicodeErrorCode selects the error code for a rejected request: RFC 6749

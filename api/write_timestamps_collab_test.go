@@ -43,7 +43,7 @@ func createStampedDiagram(t *testing.T, ds *GormDiagramStore, tmID string) DfdDi
 	return created
 }
 
-func TestCellOperationProcessor_AdvancesModifiedAt(t *testing.T) {
+func TestApplyDiagramOperation_AdvancesModifiedAt(t *testing.T) {
 	_, ds, _, tmID := setupStampedStores(t)
 	created := createStampedDiagram(t, ds, tmID)
 	id := created.Id.String()
@@ -56,9 +56,11 @@ func TestCellOperationProcessor_AdvancesModifiedAt(t *testing.T) {
 	node, err := CreateNode(cellID.String(), NodeShapeProcess, 10, 10, 120, 80)
 	require.NoError(t, err)
 	op := CellPatchOperation{Type: cellOperationTypePatch, Cells: []CellOperation{{ID: cellID.String(), Operation: "add", Data: &node}}}
-	result, err := NewCellOperationProcessor(ds).ProcessCellOperations(id, op)
+	orig := DiagramStore
+	defer func() { DiagramStore = orig }()
+	DiagramStore = ds
+	_, err = NewWebSocketHubForTests().ApplyDiagramOperation(id, op)
 	require.NoError(t, err)
-	require.True(t, result.Valid && result.StateChanged, "operation must apply: %+v", result)
 
 	modified := storedTime(t, db, &models.Diagram{}, "id", id, "modified_at")
 	assert.True(t, modified.After(tsOld), "modified_at must advance, got %v", modified)

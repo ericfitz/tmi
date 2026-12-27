@@ -68,8 +68,9 @@ func (r *MessageRouter) RouteMessage(session *DiagramSession, client *WebSocketC
 	}
 
 	if err := json.Unmarshal(message, &baseMsg); err != nil {
-		slogging.Get().Error("Failed to parse WebSocket message - Session: %s, User: %s, Error: %v, Message: %s",
-			session.ID, client.UserID, err, sanitizedMessage)
+		// The decoder's error can quote the input, so it is not logged either.
+		slogging.Get().Error("Failed to parse WebSocket message - Session: %s, User: %s, message_size=%d",
+			session.ID, client.UserID, len(message))
 		return err
 	}
 
