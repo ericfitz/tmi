@@ -189,7 +189,12 @@ func (c *apiClient) findExistingSurvey(name string) (string, error) {
 }
 
 // listPageSize is the largest page every list endpoint accepts.
-const listPageSize = 100
+// maxListPages caps pagination so a broken or unbounded endpoint fails instead
+// of looping forever (#1379).
+const (
+	listPageSize = 100
+	maxListPages = 100
+)
 
 // findIDInList pages through a list endpoint and returns the idKey value of
 // the first item match accepts, or empty if no item does. path may carry a
@@ -203,7 +208,8 @@ func (c *apiClient) findIDInList(path, itemsKey, idKey string, match func(map[st
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	for offset := 0; ; offset += listPageSize {
+	for pageNum := range maxListPages {
+		offset := pageNum * listPageSize
 		page := fmt.Sprintf("%s%slimit=%d&offset=%d", path, sep, listPageSize, offset)
 		result, status, err := c.apiRequest("GET", page, nil)
 		if err != nil {
@@ -232,6 +238,7 @@ func (c *apiClient) findIDInList(path, itemsKey, idKey string, match func(map[st
 			return "", nil
 		}
 	}
+	return "", fmt.Errorf("failed to list %s: exceeded %d pages without finding a match", path, maxListPages)
 }
 
 // findExistingByFieldHTTP searches a list endpoint for the item whose matchKey

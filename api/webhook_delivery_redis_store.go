@@ -466,9 +466,12 @@ func (s *WebhookDeliveryRedisStore) ListBySubscription(ctx context.Context, subs
 		}
 	}
 
-	// Sort by CreatedAt ascending for deterministic pagination
+	// Sort by CreatedAt ascending, with ID ascending as tiebreaker for deterministic pagination
 	sort.Slice(filtered, func(i, j int) bool {
-		return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
+		if !filtered[i].CreatedAt.Equal(filtered[j].CreatedAt) {
+			return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
+		}
+		return filtered[i].ID.String() < filtered[j].ID.String()
 	})
 
 	total := len(filtered)
@@ -498,9 +501,12 @@ func (s *WebhookDeliveryRedisStore) ListAll(ctx context.Context, limit, offset i
 		return nil, 0, err
 	}
 
-	// Sort by CreatedAt ascending for deterministic pagination
+	// Sort by CreatedAt ascending, with ID ascending as tiebreaker for deterministic pagination
 	sort.Slice(allRecords, func(i, j int) bool {
-		return allRecords[i].CreatedAt.Before(allRecords[j].CreatedAt)
+		if !allRecords[i].CreatedAt.Equal(allRecords[j].CreatedAt) {
+			return allRecords[i].CreatedAt.Before(allRecords[j].CreatedAt)
+		}
+		return allRecords[i].ID.String() < allRecords[j].ID.String()
 	})
 
 	total := len(allRecords)

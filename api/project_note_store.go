@@ -298,7 +298,7 @@ func (s *GormProjectNoteStore) List(ctx context.Context, projectID string, offse
 
 	// Get paginated results
 	var records []models.ProjectNoteRecord
-	if err := query.Order("created_at DESC").
+	if err := query.Order("created_at DESC, id ASC").
 		Offset(offset).
 		Limit(limit).
 		Find(&records).Error; err != nil {

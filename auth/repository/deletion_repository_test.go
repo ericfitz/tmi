@@ -663,3 +663,20 @@ func TestGormDeletionRepository_DeleteGroupAndData_HardDeletesTombstonedTMs(t *t
 	tdb.DB.Model(&models.ThreatModel{}).Where("id = ?", activeTM.ID).Count(&activeCount)
 	assert.Equal(t, int64(1), activeCount)
 }
+
+func TestGormDeletionRepository_DeleteUserAndData_CaseInsensitiveEmail(t *testing.T) {
+	tdb := db.MustCreateTestDB(t)
+	defer tdb.Cleanup()
+
+	repo := NewGormDeletionRepository(tdb.DB)
+
+	user := tdb.SeedUser(t, "Alice.Mixed@Example.com", "google")
+
+	result, err := repo.DeleteUserAndData(context.Background(), "alice.mixed@example.com")
+	require.NoError(t, err)
+	assert.Equal(t, "alice.mixed@example.com", result.UserEmail)
+
+	var count int64
+	tdb.DB.Model(&models.User{}).Where("internal_uuid = ?", user.InternalUUID).Count(&count)
+	assert.Equal(t, int64(0), count)
+}

@@ -509,7 +509,7 @@ func (s *GormThreatModelStore) ListWithCounts(offset, limit int, filter func(Thr
 	if err := authdb.WithRetryableGormRead(context.Background(), authdb.DefaultRetryConfig(), func() error {
 		tmModels = nil
 		return query.Session(&gorm.Session{}).Preload("Owner").Preload("CreatedBy").Preload("SecurityReviewer").
-			Order("threat_models.created_at DESC").Find(&tmModels).Error
+			Order("threat_models.created_at DESC, threat_models.id ASC").Find(&tmModels).Error
 	}); err != nil {
 		// Surface the failure: returning an empty page here turned a broken
 		// query into a silent 200 with no items (#909).
@@ -1368,7 +1368,7 @@ func (s *GormThreatModelStore) loadDiagramsDynamically(threatModelID string) (*[
 	var diagramIDs []string
 	result := s.db.Model(&models.Diagram{}).
 		Where("threat_model_id = ?", threatModelID).
-		Order("created_at").
+		Order("created_at ASC, id ASC").
 		Pluck("id", &diagramIDs)
 	if result.Error != nil {
 		return nil, result.Error
@@ -1572,7 +1572,7 @@ func (s *GormDiagramStore) GetBatch(ids []string) ([]DfdDiagram, error) {
 	for _, chunk := range chunkStrings(ids, 999) {
 		var batch []models.Diagram
 		result := s.db.Where("id IN ? AND deleted_at IS NULL", chunk).
-			Order("created_at").
+			Order("created_at ASC, id ASC").
 			Find(&batch)
 		if result.Error != nil {
 			return nil, dberrors.Classify(result.Error)

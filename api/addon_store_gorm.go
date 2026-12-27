@@ -110,7 +110,7 @@ func (s *GormAddonStore) List(ctx context.Context, limit, offset int, threatMode
 
 	// Get add-ons with pagination
 	var modelList []models.Addon
-	result := query.Order("created_at DESC").
+	result := query.Order("created_at DESC, id ASC").
 		Limit(limit).
 		Offset(offset).
 		Find(&modelList)
@@ -362,7 +362,7 @@ func (s *GormAddonStore) GetByWebhookID(ctx context.Context, webhookID uuid.UUID
 	var modelList []models.Addon
 	result := s.db.WithContext(ctx).
 		Where("webhook_id = ?", webhookID.String()).
-		Order("created_at DESC").
+		Order("created_at DESC, id ASC").
 		Find(&modelList)
 
 	if result.Error != nil {

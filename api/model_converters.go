@@ -11,7 +11,7 @@ func userModelToAPI(model *models.User) *User {
 	return &User{
 		PrincipalType: UserPrincipalType(AuthorizationPrincipalTypeUser),
 		Provider:      string(model.Provider),
-		ProviderId:    string(model.Email),
+		ProviderId:    principalProviderID(model),
 		DisplayName:   string(model.Name),
 		Email:         email,
 	}

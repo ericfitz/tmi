@@ -334,7 +334,7 @@ func (s *GormSurveyStore) List(ctx context.Context, limit, offset int, status *s
 	// Get surveys with pagination
 	var modelList []models.SurveyTemplate
 	result := query.
-		Order("created_at DESC").
+		Order("created_at DESC, id ASC").
 		Limit(limit).
 		Offset(offset).
 		Find(&modelList)
@@ -495,8 +495,6 @@ func (s *GormSurveyStore) modelToListItem(model *models.SurveyTemplate) SurveyLi
 
 	return item
 }
-
-// userModelToAPI converts a database User model to an API User
 
 // loadMetadata loads metadata for a survey
 func (s *GormSurveyStore) loadMetadata(ctx context.Context, surveyID string) ([]Metadata, error) {

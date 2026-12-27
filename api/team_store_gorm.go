@@ -614,7 +614,7 @@ func (s *GormTeamStore) List(ctx context.Context, limit, offset int, filters *Te
 	}
 
 	// Apply pagination and ordering
-	query = query.Order(fmt.Sprintf("%s.created_at DESC", teamTable))
+	query = query.Order(fmt.Sprintf("%s.created_at DESC, %s.id ASC", teamTable, teamTable))
 	if limit > 0 {
 		query = query.Limit(limit)
 	}

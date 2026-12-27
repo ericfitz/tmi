@@ -261,7 +261,7 @@ func (s *GormAuditService) GetObjectAuditTrail(ctx context.Context, objectType, 
 	}
 
 	var entries []models.AuditEntry
-	if err := query.Order("created_at DESC").Offset(offset).Limit(limit).Find(&entries).Error; err != nil {
+	if err := query.Order("created_at DESC, id DESC").Offset(offset).Limit(limit).Find(&entries).Error; err != nil {
 		return nil, 0, fmt.Errorf("failed to list audit entries: %w", err)
 	}
 

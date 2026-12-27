@@ -423,13 +423,13 @@ func SamePrincipal(a, b ResolvedUser) bool {
 
 	// Step 2: Provider + ProviderID comparison
 	if a.Provider != "" && a.ProviderID != "" && b.Provider != "" && b.ProviderID != "" {
-		if a.Provider != b.Provider || a.ProviderID != b.ProviderID {
+		if a.Provider != b.Provider {
 			return false
 		}
 		if a.IDIsEmail || b.IDIsEmail {
-			return strings.EqualFold(a.Email, b.Email)
+			return strings.EqualFold(a.ProviderID, b.ProviderID) && strings.EqualFold(a.Email, b.Email)
 		}
-		return true
+		return a.ProviderID == b.ProviderID
 	}
 
 	// Step 3: Insufficient information

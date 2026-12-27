@@ -277,10 +277,6 @@ func (m *mockSurveyResponseStore) GetAuthorization(_ context.Context, _ uuid.UUI
 	return nil, nil
 }
 
-func (m *mockSurveyResponseStore) UpdateAuthorization(_ context.Context, _ uuid.UUID, _ []Authorization) error {
-	return nil
-}
-
 func (m *mockSurveyResponseStore) HasAccess(_ context.Context, id uuid.UUID, userUUID string, requiredRole AuthorizationRole) (bool, error) {
 	if m.hasAccessErr != nil {
 		return false, m.hasAccessErr

@@ -517,7 +517,7 @@ func (s *GormProjectStore) List(ctx context.Context, limit, offset int, filters 
 			projectsTable+".created_at",
 			projectsTable+".modified_at",
 		).
-		Order(projectsTable + ".created_at DESC").
+		Order(projectsTable + ".created_at DESC, " + projectsTable + ".id ASC").
 		Limit(limit).
 		Offset(offset).
 		Find(&results).Error; err != nil {

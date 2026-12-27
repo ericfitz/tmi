@@ -104,7 +104,7 @@ func (r *GormGroupRepository) List(ctx context.Context, filter GroupFilter) ([]G
 		}
 	}
 
-	query = query.Order(fmt.Sprintf("%s %s", sortBy, sortOrder))
+	query = query.Order(fmt.Sprintf("%s %s, internal_uuid ASC", sortBy, sortOrder))
 
 	// Apply pagination
 	if filter.Limit > 0 {

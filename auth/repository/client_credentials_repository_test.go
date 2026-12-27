@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -284,6 +285,40 @@ func TestGormClientCredentialRepository_ListByOwner_OrderByCreatedAt(t *testing.
 	assert.Equal(t, createdIDs[2], creds[0].ID)
 	assert.Equal(t, createdIDs[1], creds[1].ID)
 	assert.Equal(t, createdIDs[0], creds[2].ID)
+}
+
+func TestGormClientCredentialRepository_ListByOwner_TiebreakerByID(t *testing.T) {
+	tdb := db.MustCreateTestDB(t)
+	defer tdb.Cleanup()
+
+	repo := NewGormClientCredentialRepository(tdb.DB)
+
+	ownerUUID := uuid.New()
+	tied := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	ids := []string{
+		"00000000-0000-0000-0000-000000000003",
+		"00000000-0000-0000-0000-000000000001",
+		"00000000-0000-0000-0000-000000000002",
+	}
+	for i, id := range ids {
+		rec := models.ClientCredential{
+			ID:               models.DBVarchar(id),
+			OwnerUUID:        models.DBVarchar(ownerUUID.String()),
+			ClientID:         models.DBVarchar(fmt.Sprintf("tmi_cc_tie_%d", i)),
+			ClientSecretHash: "hashed_secret",
+			Name:             models.DBVarchar(fmt.Sprintf("Cred %d", i)),
+			IsActive:         models.DBBool(true),
+			CreatedAt:        tied,
+		}
+		require.NoError(t, tdb.DB.Create(&rec).Error)
+	}
+
+	creds, err := repo.ListByOwner(context.Background(), ownerUUID)
+	require.NoError(t, err)
+	require.Len(t, creds, 3)
+	assert.Equal(t, "00000000-0000-0000-0000-000000000001", creds[0].ID.String())
+	assert.Equal(t, "00000000-0000-0000-0000-000000000002", creds[1].ID.String())
+	assert.Equal(t, "00000000-0000-0000-0000-000000000003", creds[2].ID.String())
 }
 
 func TestGormClientCredentialRepository_UpdateLastUsed_Success(t *testing.T) {

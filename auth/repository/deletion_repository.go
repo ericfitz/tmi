@@ -37,7 +37,7 @@ func (r *GormDeletionRepository) DeleteUserAndData(ctx context.Context, userEmai
 
 	err := authdb.WithRetryableGormTransaction(ctx, r.db, authdb.DefaultRetryConfig(), func(tx *gorm.DB) error {
 		var user models.User
-		if err := tx.Where("email = ?", userEmail).First(&user).Error; err != nil {
+		if err := tx.Where("LOWER(email) = LOWER(?)", userEmail).First(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrUserNotFound
 			}

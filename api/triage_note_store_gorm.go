@@ -151,5 +151,3 @@ func (s *GormTriageNoteStore) modelToAPI(model *models.TriageNote) *TriageNote {
 
 	return note
 }
-
-// userModelToAPI converts a database User model to an API User

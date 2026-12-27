@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 )
 
@@ -128,5 +130,56 @@ func TestFindExistingHelpers_UseCorrectPathAndItemsKey(t *testing.T) {
 				t.Fatalf("path %q, want %q", gotPath, tc.wantPath)
 			}
 		})
+	}
+}
+
+// findIDInList must stop after a bounded number of pages and return an error
+// rather than looping forever against an endpoint that never ends (#1379).
+func TestFindIDInList_StopsAtMaxPages(t *testing.T) {
+	fullPage := make([]any, listPageSize)
+	for i := range fullPage {
+		fullPage[i] = map[string]any{"id": fmt.Sprintf("other-%d", i), "name": "other"}
+	}
+	const safetyLimit = 150
+	var requests int
+	c := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests > safetyLimit {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		writeJSON(t, w, map[string]any{"teams": fullPage})
+	})
+
+	got, err := c.findExistingByNameHTTP("/teams", "teams", "missing")
+	if err == nil || got != "" {
+		t.Fatalf("got id %q, err %v, want empty id and page-cap error", got, err)
+	}
+	if requests > safetyLimit {
+		t.Fatalf("findIDInList exceeded safety limit (%d requests) with no page cap", requests)
+	}
+	if requests != 100 {
+		t.Fatalf("got %d page requests, want 100", requests)
+	}
+}
+
+func TestFindIDInList_FindsMatchOnLastAllowedPage(t *testing.T) {
+	const targetPage = 99 // 0-indexed 100th page
+	c := newTestAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		page := offset / listPageSize
+		items := make([]any, listPageSize)
+		for i := range items {
+			items[i] = map[string]any{"id": fmt.Sprintf("other-%d-%d", page, i), "name": "other"}
+		}
+		if page == targetPage {
+			items[listPageSize-1] = map[string]any{"id": "last-page-id", "name": "target"}
+		}
+		writeJSON(t, w, map[string]any{"teams": items})
+	})
+
+	got, err := c.findExistingByNameHTTP("/teams", "teams", "target")
+	if err != nil || got != "last-page-id" {
+		t.Fatalf("got %q, %v, want %q", got, err, "last-page-id")
 	}
 }

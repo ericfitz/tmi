@@ -30,10 +30,10 @@ func NewGormUserRepository(db *gorm.DB) *GormUserRepository {
 	}
 }
 
-// GetByEmail retrieves a user by email address
+// GetByEmail retrieves a user by email address (case-insensitive)
 func (r *GormUserRepository) GetByEmail(ctx context.Context, email string) (*User, error) {
 	var gormUser models.User
-	result := r.db.WithContext(ctx).Where("email = ?", email).First(&gormUser)
+	result := r.db.WithContext(ctx).Where("LOWER(email) = LOWER(?)", email).First(&gormUser)
 
 	if result.Error != nil {
 		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
@@ -79,11 +79,11 @@ func (r *GormUserRepository) GetByProviderID(ctx context.Context, provider, prov
 	return convertModelToUser(&gormUser), nil
 }
 
-// GetByProviderAndEmail retrieves a user by provider and email address
+// GetByProviderAndEmail retrieves a user by provider and email address (case-insensitive)
 func (r *GormUserRepository) GetByProviderAndEmail(ctx context.Context, provider, email string) (*User, error) {
 	var gormUser models.User
 	result := r.db.WithContext(ctx).
-		Where("provider = ? AND email = ?", provider, email).
+		Where("provider = ? AND LOWER(email) = LOWER(?)", provider, email).
 		First(&gormUser)
 
 	if result.Error != nil {
