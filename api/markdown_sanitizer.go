@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -297,8 +298,20 @@ func dropDecodedControlChars(raw, out string) string {
 	}, out)
 }
 
+// refuseHiddenCharacters applies the Unicode rule to text that has been through
+// SanitizePlainText: decoding an entity can produce a character the request
+// check never saw. It returns nil or a 400 *RequestError.
+func refuseHiddenCharacters(texts ...string) error {
+	if slices.ContainsFunc(texts, hasProblematicUnicode) {
+		return InvalidInputError("Text contains unsupported Unicode characters")
+	}
+	return nil
+}
+
 // SanitizeMetadataSlice sanitizes all values in a metadata slice using SanitizePlainText.
-// Returns an error if any value fails template injection validation after sanitization.
+// Returns an error if any value fails template injection validation after
+// sanitization, or if a key or sanitized value holds a character the service
+// refuses: sanitizing decodes entities, so a hidden character can appear only here.
 func SanitizeMetadataSlice(metadata *[]Metadata) error {
 	if metadata == nil {
 		return nil
@@ -306,6 +319,9 @@ func SanitizeMetadataSlice(metadata *[]Metadata) error {
 	for i := range *metadata {
 		sanitized := SanitizePlainText((*metadata)[i].Value)
 		if err := CheckHTMLInjection(sanitized, "value"); err != nil {
+			return err
+		}
+		if err := refuseHiddenCharacters((*metadata)[i].Key, sanitized); err != nil {
 			return err
 		}
 		(*metadata)[i].Value = sanitized
@@ -323,28 +339,32 @@ func SanitizeDiagramCellMetadata(cells []DfdDiagram_Cells_Item) error {
 		// Use discriminator to determine cell type rather than try-and-fallthrough
 		disc, err := cells[i].Discriminator()
 		if err != nil {
-			continue
+			return cellRuleError(cellLabel(&cells[i], i), cellRuleSchema, "cell has no readable shape")
 		}
 
 		if disc == string(EdgeShapeFlow) {
 			// Edge cell
-			if edge, err := cells[i].AsEdge(); err == nil {
-				if edge.Data != nil && edge.Data.UnderscoreMetadata != nil {
-					if sanitizeErr := SanitizeMetadataSlice(edge.Data.UnderscoreMetadata); sanitizeErr != nil {
-						return sanitizeErr
-					}
-					_ = SafeFromEdge(&cells[i], edge)
+			edge, err := cells[i].AsEdge()
+			if err != nil {
+				return cellRuleError(cellLabel(&cells[i], i), cellRuleSchema, "edge cannot be decoded")
+			}
+			if edge.Data != nil && edge.Data.UnderscoreMetadata != nil {
+				if sanitizeErr := SanitizeMetadataSlice(edge.Data.UnderscoreMetadata); sanitizeErr != nil {
+					return sanitizeErr
 				}
+				_ = SafeFromEdge(&cells[i], edge)
 			}
 		} else {
 			// Node cell (actor, process, store, security-boundary, text-box)
-			if node, err := cells[i].AsNode(); err == nil {
-				if node.Data != nil && node.Data.UnderscoreMetadata != nil {
-					if sanitizeErr := SanitizeMetadataSlice(node.Data.UnderscoreMetadata); sanitizeErr != nil {
-						return sanitizeErr
-					}
-					_ = SafeFromNode(&cells[i], node)
+			node, err := cells[i].AsNode()
+			if err != nil {
+				return cellRuleError(cellLabel(&cells[i], i), cellRuleSchema, "node cannot be decoded")
+			}
+			if node.Data != nil && node.Data.UnderscoreMetadata != nil {
+				if sanitizeErr := SanitizeMetadataSlice(node.Data.UnderscoreMetadata); sanitizeErr != nil {
+					return sanitizeErr
 				}
+				_ = SafeFromNode(&cells[i], node)
 			}
 		}
 	}

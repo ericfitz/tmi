@@ -840,6 +840,9 @@ func TestStoreErrorToRequestError_UnclassifiedStays500(t *testing.T) {
 // TestWriteErrorToRequestError covers #900: a transient store failure that
 // exhausted its retries is the documented 503, anything else stays a 500.
 func TestWriteErrorToRequestError(t *testing.T) {
+	rejected := InvalidInputError("cell x: schema: bad")
+	assert.Same(t, rejected, WriteErrorToRequestError(fmt.Errorf("store: %w", rejected), "Failed to create thing"))
+
 	transient := fmt.Errorf("transaction failed after 3 attempts: %w", dberrors.ErrTransient)
 	assert.Equal(t, http.StatusServiceUnavailable, WriteErrorToRequestError(transient, "Failed to create thing").Status)
 	assert.Equal(t, http.StatusInternalServerError, WriteErrorToRequestError(errors.New("boom"), "Failed to create thing").Status)

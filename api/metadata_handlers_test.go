@@ -2004,3 +2004,18 @@ func TestAssetMetadata(t *testing.T) {
 		})
 	})
 }
+
+// Sanitizing decodes entities, so a hidden character can appear only after it.
+func TestMetadataCreate_RefusesHiddenCharacterEntity(t *testing.T) {
+	r, store := setupThreatMetadataHandler()
+	req := httptest.NewRequest(http.MethodPost, "/threat_models/"+testUUID1+"/threats/"+uuid.NewString()+"/metadata",
+		bytes.NewBufferString(`{"key":"k","value":"a&#8203;b"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	r.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Unicode")
+	store.AssertNotCalled(t, "Create")
+}

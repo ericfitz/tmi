@@ -34,12 +34,13 @@ const (
 
 // WebSocket operation validation reason constants
 const (
-	wsReasonSaveFailed            = "save_failed"
-	wsReasonCellNotFoundInDiagram = "cell_not_found_in_diagram"
-	wsReasonInvalidOperationType  = "invalid_operation_type"
-	// wsReasonCellSchemaInvalid is the documented AsyncAPI rejection reason for a
-	// cell that violates the Node/Edge schema (#1219).
-	wsReasonCellSchemaInvalid = "validation_failed"
+	wsReasonSaveFailed           = "save_failed"
+	wsReasonInvalidOperationType = "invalid_operation_type"
+	wsReasonValidationFailed     = "validation_failed"
+	wsReasonEmptyOperation       = "empty_operation"
+	wsReasonConflictDetected     = "conflict_detected"
+	wsReasonDiagramNotFound      = "diagram_not_found"
+	wsReasonNoStateChange        = "no_state_change"
 )
 
 // WebSocketHub maintains active connections and broadcasts messages
@@ -108,8 +109,6 @@ type DiagramSession struct {
 type OperationHistory struct {
 	// Operations by sequence number
 	Operations map[uint64]*HistoryEntry
-	// Current diagram state snapshot for conflict detection
-	CurrentState map[string]*DfdDiagram_Cells_Item
 	// Maximum history entries to keep
 	MaxEntries int
 	// Current position in history for undo/redo (points to last applied operation)
@@ -555,7 +554,6 @@ func (h *WebSocketHub) GetOrCreateSession(diagramID string, threatModelID string
 func NewOperationHistory() *OperationHistory {
 	return &OperationHistory{
 		Operations:      make(map[uint64]*HistoryEntry),
-		CurrentState:    make(map[string]*DfdDiagram_Cells_Item),
 		MaxEntries:      100, // Keep last 100 operations
 		CurrentPosition: 0,   // No operations applied yet
 	}
@@ -623,19 +621,6 @@ func (h *OperationHistory) AddOperation(entry *HistoryEntry) {
 
 	// Update current position to this operation
 	h.CurrentPosition = entry.SequenceNumber
-
-	// Update current state
-	// Apply operation to current state (simplified implementation)
-	for _, cellOp := range entry.Operation.Cells {
-		switch cellOp.Operation {
-		case string(Add), cellOperationTypeUpdate:
-			if cellOp.Data != nil {
-				h.CurrentState[cellOp.ID] = cellOp.Data
-			}
-		case string(Remove):
-			delete(h.CurrentState, cellOp.ID)
-		}
-	}
 
 	// Clean up old entries if needed
 	if len(h.Operations) > h.MaxEntries {
@@ -2007,6 +1992,11 @@ func (s *DiagramSession) processPresenterSelection(client *WebSocketClient, mess
 		slogging.Get().Info("Error parsing presenter selection: %v", err)
 		return
 	}
+	// The error can quote a submitted value, so it is not logged.
+	if msg.Validate() != nil {
+		slogging.Get().Info("Dropped invalid presenter selection - Session: %s, User: %s", s.ID, client.UserID)
+		return
+	}
 
 	// Validate user identity - detect and block spoofing attempts
 	// PresenterSelectionMessage has no user field - client is already authenticated
@@ -2222,10 +2212,11 @@ func (s *DiagramSession) processRedoRequest(client *WebSocketClient, message []b
 		return
 	}
 
-	// Apply the redo by re-executing the operation
-	err := s.applyHistoryOperation(entry.Operation)
+	// Apply the redo by re-executing the operation, under the same checks as a new edit
+	applied, err := s.Hub.ApplyDiagramOperation(s.DiagramID, entry.Operation)
 	if err != nil {
-		slogging.Get().Info("Failed to apply redo operation: %v", err)
+		rejection := operationRejection(s.DiagramID, err)
+		slogging.Get().Info("Failed to apply redo operation: %s", slogging.SanitizeLogMessage(rejection.Error()))
 		// Send resync required as fallback
 		response := HistoryOperationMessage{
 			MessageType:   "history_operation",
@@ -2239,21 +2230,14 @@ func (s *DiagramSession) processRedoRequest(client *WebSocketClient, message []b
 	// Update history position
 	s.OperationHistory.MoveToPosition(entry.SequenceNumber)
 
-	// Get current update vector
-	updateVector := int64(0)
-	diagram, err := DiagramStore.Get(s.DiagramID)
-	if err == nil && diagram.UpdateVector != nil {
-		updateVector = *diagram.UpdateVector
-	}
-
 	// Broadcast the redo result to all clients as DiagramOperationEvent
 	event := DiagramOperationEvent{
 		MessageType:    MessageTypeDiagramOperationEvent,
 		InitiatingUser: client.toUser(),
 		OperationID:    entry.OperationID,
 		SequenceNumber: &entry.SequenceNumber,
-		UpdateVector:   updateVector,
-		Operation:      entry.Operation,
+		UpdateVector:   applied.UpdateVector,
+		Operation:      applied.Operation,
 	}
 	s.broadcastToAllClients(event)
 	slogging.Get().Info("Processed redo request from %s, restored to sequence %d", client.UserID, entry.SequenceNumber)
@@ -2660,7 +2644,7 @@ func (s *DiagramSession) sendAuthorizationDenied(client *WebSocketClient, operat
 }
 
 // sendOperationRejected sends an operation_rejected message to the originating client
-func (s *DiagramSession) sendOperationRejected(client *WebSocketClient, operationID string, sequenceNumber *uint64, reason string, message string, details *string, affectedCells []string, requiresResync bool) {
+func (s *DiagramSession) sendOperationRejected(client *WebSocketClient, operationID string, sequenceNumber *uint64, reason string, message string, affectedCells []string, requiresResync bool) {
 	// Get current update vector from diagram
 	updateVector := int64(0)
 	diagram, err := DiagramStore.Get(s.DiagramID)
@@ -2675,7 +2659,6 @@ func (s *DiagramSession) sendOperationRejected(client *WebSocketClient, operatio
 		UpdateVector:   updateVector,
 		Reason:         reason,
 		Message:        message,
-		Details:        details,
 		AffectedCells:  affectedCells,
 		RequiresResync: requiresResync,
 		Timestamp:      time.Now().UTC(),
@@ -2699,22 +2682,6 @@ func (s *DiagramSession) applyHistoryState(state map[string]*DfdDiagram_Cells_It
 	_, err := s.Hub.UpdateDiagramCells(s.DiagramID, cells, "websocket", "")
 	if err != nil {
 		return fmt.Errorf("failed to update diagram via centralized function: %w", err)
-	}
-
-	return nil
-}
-
-// applyHistoryOperation applies a historical operation to the diagram (for redo)
-func (s *DiagramSession) applyHistoryOperation(operation CellPatchOperation) error {
-	// Use the shared processor to apply the operation
-	processor := NewCellOperationProcessor(DiagramStore)
-	result, err := processor.ProcessCellOperations(s.DiagramID, operation)
-	if err != nil {
-		return fmt.Errorf("failed to process operation: %w", err)
-	}
-
-	if !result.Valid {
-		return fmt.Errorf("operation invalid: %s", result.Reason)
 	}
 
 	return nil
@@ -2808,472 +2775,8 @@ func (s *DiagramSession) broadcastToOthers(sender *WebSocketClient, message any)
 		s.ID, sender.UserID, recipientCount, skippedSender)
 }
 
-// CellOperationProcessor processes cell operations with validation and conflict detection
-type CellOperationProcessor struct {
-	diagramStore DiagramStoreInterface
-}
-
-// NewCellOperationProcessor creates a new cell operation processor
-func NewCellOperationProcessor(store DiagramStoreInterface) *CellOperationProcessor {
-	return &CellOperationProcessor{
-		diagramStore: store,
-	}
-}
-
-// ProcessCellOperations processes a batch of cell operations with full validation
-func (cop *CellOperationProcessor) ProcessCellOperations(diagramID string, operation CellPatchOperation) (*OperationValidationResult, error) {
-	// Get current diagram state
-	diagram, err := cop.diagramStore.Get(diagramID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get diagram %s: %w", diagramID, err)
-	}
-
-	// Build current state map for conflict detection using union type
-	currentState := buildCellState(diagram.Cells)
-
-	// Process and validate operations
-	result := cop.processAndValidateCellOperations(&diagram, currentState, operation)
-
-	if result.Valid && result.StateChanged {
-		// Save the updated diagram. WebSocket update path uses
-		// context.Background(); see #334.
-		// Stamp a fresh modified_at; the store persists the caller's value (#1155).
-		UpdateTimestamps(&diagram, false)
-		if err := cop.diagramStore.Update(context.Background(), diagramID, diagram); err != nil {
-			result.Valid = false
-			result.Reason = wsReasonSaveFailed
-			return result, fmt.Errorf("failed to save diagram: %w", err)
-		}
-	}
-
-	return result, nil
-}
-
-// processAndValidateCellOperations processes and validates cell operations (extracted from DiagramSession)
-func (cop *CellOperationProcessor) processAndValidateCellOperations(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, operation CellPatchOperation) *OperationValidationResult {
-	result := &OperationValidationResult{
-		Valid:         true,
-		StateChanged:  false,
-		CellsModified: make([]string, 0),
-		PreviousState: copyPreviousState(currentState),
-	}
-
-	// Validate operation structure
-	if operation.Type != cellOperationTypePatch {
-		result.Valid = false
-		result.Reason = wsReasonInvalidOperationType
-		return result
-	}
-
-	if len(operation.Cells) == 0 {
-		result.Valid = false
-		result.Reason = "empty_cell_operations"
-		return result
-	}
-
-	// Deduplicate cell operations
-	deduplicatedCells := deduplicateCellOperations(operation.Cells, "")
-
-	// Process each deduplicated cell operation
-	for _, cellOp := range deduplicatedCells {
-		cellResult := cop.validateAndProcessCellOperation(diagram, currentState, cellOp)
-
-		if !cellResult.Valid {
-			result.Valid = false
-			result.Reason = cellResult.Reason
-			result.ConflictDetected = cellResult.ConflictDetected
-			result.CorrectionNeeded = cellResult.CorrectionNeeded
-			result.CellsModified = append(result.CellsModified, cellOp.ID)
-			return result
-		}
-
-		if cellResult.StateChanged {
-			result.StateChanged = true
-			result.CellsModified = append(result.CellsModified, cellOp.ID)
-		}
-	}
-
-	return result
-}
-
-// validateAndProcessCellOperation validates and processes a single cell operation (extracted from DiagramSession)
-func (cop *CellOperationProcessor) validateAndProcessCellOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) *OperationValidationResult {
-	result := &OperationValidationResult{Valid: true}
-
-	if rejected := rejectSchemaInvalidCell(cellOp); rejected != nil {
-		return rejected
-	}
-
-	switch cellOp.Operation {
-	case "add":
-		return cop.validateAddOperation(diagram, currentState, cellOp)
-	case cellOperationTypeUpdate:
-		return cop.validateUpdateOperation(diagram, currentState, cellOp)
-	case "remove":
-		return cop.validateRemoveOperation(diagram, currentState, cellOp)
-	default:
-		result.Valid = false
-		result.Reason = "invalid_cell_operation"
-		return result
-	}
-}
-
-// normalizeCellData ensures consistent structure for cell data
-// Converts flat X/Y/Width/Height properties to nested Position/Size structs
-func normalizeCellData(cellItem *DfdDiagram_Cells_Item) {
-	// Try to extract as Node
-	if node, err := cellItem.AsNode(); err == nil {
-		// Check if flat properties are set but Position is not
-		if node.X != nil && node.Y != nil && node.Position == nil {
-			node.Position = &struct {
-				X float32 `json:"x"`
-				Y float32 `json:"y"`
-			}{
-				X: *node.X,
-				Y: *node.Y,
-			}
-			// Clear flat properties after moving to Position
-			node.X = nil
-			node.Y = nil
-
-			// Update the cell item with normalized node
-			_ = SafeFromNode(cellItem, node)
-		}
-
-		// Check if flat Width/Height are set but Size is not
-		if node.Width != nil && node.Height != nil && node.Size == nil {
-			node.Size = &struct {
-				Height float32 `json:"height"`
-				Width  float32 `json:"width"`
-			}{
-				Height: *node.Height,
-				Width:  *node.Width,
-			}
-			// Clear flat properties after moving to Size
-			node.Width = nil
-			node.Height = nil
-
-			// Update the cell item with normalized node
-			_ = SafeFromNode(cellItem, node)
-		}
-	}
-	// Edges don't have position/size normalization needs
-}
-
-// NormalizeDiagramCells normalizes all cells in a diagram
-// This should be called for both REST API and WebSocket operations
-func NormalizeDiagramCells(cells []DfdDiagram_Cells_Item) {
-	for i := range cells {
-		normalizeCellData(&cells[i])
-	}
-}
-
-// validateAddOperation validates adding a new cell
-// If the cell already exists, this operation is treated as idempotent and converted to an update
-func (cop *CellOperationProcessor) validateAddOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) *OperationValidationResult {
-	result := &OperationValidationResult{Valid: true}
-
-	// Validate cell data first
-	if cellOp.Data == nil {
-		result.Valid = false
-		result.Reason = "add_requires_cell_data"
-		return result
-	}
-
-	// Normalize cell data to use Position/Size structs instead of flat properties
-	normalizeCellData(cellOp.Data)
-
-	// Sanitize metadata values in cell data (strip HTML, check for injection)
-	cells := []DfdDiagram_Cells_Item{*cellOp.Data}
-	if sanitizeErr := SanitizeDiagramCellMetadata(cells); sanitizeErr != nil {
-		result.Valid = false
-		result.Reason = "metadata_sanitization_failed"
-		return result
-	}
-	*cellOp.Data = cells[0]
-
-	// Check if cell already exists - if so, treat as update (idempotent add)
-	if _, exists := currentState[cellOp.ID]; exists {
-		slogging.Get().Debug("Add operation for existing cell - converting to update (idempotent) - CellID: %s", cellOp.ID)
-
-		if !findAndReplaceCellInDiagram(diagram, cellOp.ID, *cellOp.Data) {
-			// This shouldn't happen if currentState is accurate, but handle defensively
-			result.Valid = false
-			result.Reason = wsReasonCellNotFoundInDiagram
-			result.ConflictDetected = true
-			return result
-		}
-		result.StateChanged = true
-		return result
-	}
-
-	// Cell doesn't exist - perform normal add operation
-	// cellOp.Data is already a DfdDiagram_Cells_Item union type (Node | Edge)
-	// No conversion needed - directly append to diagram
-	diagram.Cells = append(diagram.Cells, *cellOp.Data)
-	result.StateChanged = true
-
-	return result
-}
-
-// validateUpdateOperation validates updating an existing cell
-func (cop *CellOperationProcessor) validateUpdateOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) *OperationValidationResult {
-	result := &OperationValidationResult{Valid: true}
-
-	// Check if cell exists
-	_, exists := currentState[cellOp.ID]
-	if !exists {
-		result.Valid = false
-		result.Reason = "update_nonexistent_cell"
-		result.ConflictDetected = true
-		result.CorrectionNeeded = true
-		return result
-	}
-
-	// Validate cell data
-	if cellOp.Data == nil {
-		result.Valid = false
-		result.Reason = "update_requires_cell_data"
-		return result
-	}
-
-	// Normalize cell data to use Position/Size structs instead of flat properties
-	normalizeCellData(cellOp.Data)
-
-	// Sanitize metadata values in cell data (strip HTML, check for injection)
-	cells := []DfdDiagram_Cells_Item{*cellOp.Data}
-	if sanitizeErr := SanitizeDiagramCellMetadata(cells); sanitizeErr != nil {
-		result.Valid = false
-		result.Reason = "metadata_sanitization_failed"
-		return result
-	}
-	*cellOp.Data = cells[0]
-
-	// Apply the update operation to diagram
-	if !findAndReplaceCellInDiagram(diagram, cellOp.ID, *cellOp.Data) {
-		result.Valid = false
-		result.Reason = wsReasonCellNotFoundInDiagram
-		result.ConflictDetected = true
-		return result
-	}
-	result.StateChanged = true
-
-	return result
-}
-
-// validateRemoveOperation validates removing a cell
-func (cop *CellOperationProcessor) validateRemoveOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) *OperationValidationResult {
-	result := &OperationValidationResult{Valid: true}
-
-	// Check if cell exists
-	if _, exists := currentState[cellOp.ID]; !exists {
-		// Removing non-existent cell is idempotent - not an error
-		result.StateChanged = false
-		return result
-	}
-
-	result.StateChanged = removeCellFromDiagram(diagram, cellOp.ID)
-
-	return result
-}
-
-// validateCellData and detectCellChanges removed - no longer needed with union types
-
-// OperationValidationResult represents the result of operation validation
-type OperationValidationResult struct {
-	Valid            bool
-	Reason           string
-	CorrectionNeeded bool
-	ConflictDetected bool
-	StateChanged     bool
-	CellsModified    []string
-	PreviousState    map[string]*DfdDiagram_Cells_Item
-}
-
-// processAndValidateCellOperations processes and validates cell operations
-func (s *DiagramSession) processAndValidateCellOperations(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, operation CellPatchOperation) OperationValidationResult {
-	result := OperationValidationResult{
-		Valid:         true,
-		StateChanged:  false,
-		CellsModified: make([]string, 0),
-		PreviousState: copyPreviousState(currentState),
-	}
-
-	// Validate operation structure
-	if operation.Type != cellOperationTypePatch {
-		result.Valid = false
-		result.Reason = wsReasonInvalidOperationType
-		return result
-	}
-
-	if len(operation.Cells) == 0 {
-		result.Valid = false
-		result.Reason = "empty_cell_operations"
-		return result
-	}
-
-	// Deduplicate cell operations
-	deduplicatedCells := deduplicateCellOperations(operation.Cells, "Session: "+s.ID)
-
-	// Process each deduplicated cell operation
-	for _, cellOp := range deduplicatedCells {
-		// Log each cell operation before processing
-		slogging.Get().Debug("Processing cell operation - Session: %s, CellID: %s, Operation: %s, CurrentStateHasCell: %v",
-			s.ID, cellOp.ID, cellOp.Operation, currentState[cellOp.ID] != nil)
-
-		cellResult := s.validateAndProcessCellOperation(diagram, currentState, cellOp)
-
-		if !cellResult.Valid {
-			result.Valid = false
-			result.Reason = cellResult.Reason
-			result.ConflictDetected = cellResult.ConflictDetected
-			result.CorrectionNeeded = cellResult.CorrectionNeeded
-			result.CellsModified = append(result.CellsModified, cellOp.ID)
-			slogging.Get().Warn("Cell operation validation failed - Session: %s, CellID: %s, Operation: %s, Reason: %s",
-				s.ID, cellOp.ID, cellOp.Operation, cellResult.Reason)
-			return result
-		}
-
-		if cellResult.StateChanged {
-			result.StateChanged = true
-			result.CellsModified = append(result.CellsModified, cellOp.ID)
-		}
-	}
-
-	return result
-}
-
-// validateAndProcessCellOperation validates and processes a single cell operation
-func (s *DiagramSession) validateAndProcessCellOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) OperationValidationResult {
-	result := OperationValidationResult{Valid: true}
-
-	if rejected := rejectSchemaInvalidCell(cellOp); rejected != nil {
-		return *rejected
-	}
-
-	switch cellOp.Operation {
-	case "add":
-		return s.validateAddOperation(diagram, currentState, cellOp)
-	case cellOperationTypeUpdate:
-		return s.validateUpdateOperation(diagram, currentState, cellOp)
-	case "remove":
-		return s.validateRemoveOperation(diagram, currentState, cellOp)
-	default:
-		result.Valid = false
-		result.Reason = "invalid_cell_operation"
-		return result
-	}
-}
-
-// validateAddOperation validates adding a new cell
-func (s *DiagramSession) validateAddOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) OperationValidationResult {
-	result := OperationValidationResult{Valid: true}
-
-	// Check if cell already exists (conflict)
-	if _, exists := currentState[cellOp.ID]; exists {
-		result.Valid = false
-		result.Reason = "cell_already_exists"
-		result.ConflictDetected = true
-		result.CorrectionNeeded = true
-		return result
-	}
-
-	// Validate cell data
-	if cellOp.Data == nil {
-		result.Valid = false
-		result.Reason = "add_requires_cell_data"
-		return result
-	}
-
-	// Apply the add operation to diagram
-	// cellOp.Data is already a DfdDiagram_Cells_Item union type (Node | Edge)
-	// No conversion needed - directly append to diagram
-	diagram.Cells = append(diagram.Cells, *cellOp.Data)
-	result.StateChanged = true
-
-	// Use centralized update function to save changes
-	_, saveErr := s.Hub.UpdateDiagramCells(s.DiagramID, diagram.Cells, "websocket", "")
-	if saveErr != nil {
-		slogging.Get().Info("Failed to save diagram after add operation: %v", saveErr)
-		result.Valid = false
-		result.Reason = wsReasonSaveFailed
-		return result
-	}
-
-	return result
-}
-
-// validateUpdateOperation validates updating an existing cell
-func (s *DiagramSession) validateUpdateOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) OperationValidationResult {
-	result := OperationValidationResult{Valid: true}
-
-	// Check if cell exists
-	_, exists := currentState[cellOp.ID]
-	if !exists {
-		result.Valid = false
-		result.Reason = "update_nonexistent_cell"
-		result.ConflictDetected = true
-		result.CorrectionNeeded = true
-		return result
-	}
-
-	// Validate cell data
-	if cellOp.Data == nil {
-		result.Valid = false
-		result.Reason = "update_requires_cell_data"
-		return result
-	}
-
-	// Apply the update operation to diagram
-	if !findAndReplaceCellInDiagram(diagram, cellOp.ID, *cellOp.Data) {
-		result.Valid = false
-		result.Reason = wsReasonCellNotFoundInDiagram
-		result.ConflictDetected = true
-		return result
-	}
-	result.StateChanged = true
-
-	// Use centralized update function to save changes
-	_, saveErr := s.Hub.UpdateDiagramCells(s.DiagramID, diagram.Cells, "websocket", "")
-	if saveErr != nil {
-		slogging.Get().Info("Failed to save diagram after update operation: %v", saveErr)
-		result.Valid = false
-		result.Reason = wsReasonSaveFailed
-		return result
-	}
-
-	return result
-}
-
-// validateRemoveOperation validates removing a cell
-func (s *DiagramSession) validateRemoveOperation(diagram *DfdDiagram, currentState map[string]*DfdDiagram_Cells_Item, cellOp CellOperation) OperationValidationResult {
-	result := OperationValidationResult{Valid: true}
-
-	// Check if cell exists
-	if _, exists := currentState[cellOp.ID]; !exists {
-		// Removing non-existent cell is idempotent - not an error
-		result.StateChanged = false
-		return result
-	}
-
-	result.StateChanged = removeCellFromDiagram(diagram, cellOp.ID)
-
-	if result.StateChanged {
-		// Use centralized update function to save changes
-		_, saveErr := s.Hub.UpdateDiagramCells(s.DiagramID, diagram.Cells, "websocket", "")
-		if saveErr != nil {
-			slogging.Get().Info("Failed to save diagram after remove operation: %v", saveErr)
-			result.Valid = false
-			result.Reason = wsReasonSaveFailed
-			return result
-		}
-	}
-
-	return result
-}
-
 // addToHistory adds an operation to the history for conflict resolution
-func (s *DiagramSession) addToHistory(event DiagramOperationEvent, userID string, previousState, _ map[string]*DfdDiagram_Cells_Item) {
+func (s *DiagramSession) addToHistory(event DiagramOperationEvent, userID string, previousState map[string]*DfdDiagram_Cells_Item) {
 	if s.OperationHistory == nil {
 		return
 	}

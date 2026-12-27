@@ -337,26 +337,3 @@ func TestApplyPatchOperations_EdgeCases(t *testing.T) {
 		require.Error(t, err, "Adding to a deeply nested nonexistent path should fail")
 	})
 }
-
-// TestConvertJSONPatchToCellOperations documents the placeholder behavior.
-func TestConvertJSONPatchToCellOperations(t *testing.T) {
-	t.Run("returns_empty_cell_operations", func(t *testing.T) {
-		ops := []PatchOperation{
-			{Op: "replace", Path: "/cells/0", Value: map[string]any{"id": "cell-1"}},
-		}
-
-		result, err := ConvertJSONPatchToCellOperations(ops)
-		require.NoError(t, err)
-		assert.NotNil(t, result)
-		assert.Equal(t, "patch", result.Type)
-		assert.Empty(t, result.Cells,
-			"Placeholder implementation returns empty cells regardless of input")
-	})
-
-	t.Run("nil_operations", func(t *testing.T) {
-		result, err := ConvertJSONPatchToCellOperations(nil)
-		require.NoError(t, err)
-		assert.NotNil(t, result)
-		assert.Empty(t, result.Cells)
-	})
-}

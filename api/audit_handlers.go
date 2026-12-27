@@ -302,6 +302,10 @@ func (h *AuditHandler) rollbackDiagram(ctx context.Context, entry *AuditEntryRes
 	if err := json.Unmarshal(snapshotData, &diagram); err != nil {
 		return rollbackTimes{}, ServerError(fmt.Sprintf("Failed to deserialize diagram snapshot: %v", err))
 	}
+	// Refuse an old version that breaks today's rules before undeleting anything.
+	if err := validateDiagramCells(diagram.Cells); err != nil {
+		return rollbackTimes{}, err
+	}
 
 	// Stamp a fresh modified_at instead of the snapshot's historical one (#1155).
 	UpdateTimestamps(&diagram, false)

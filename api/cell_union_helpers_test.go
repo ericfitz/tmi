@@ -189,44 +189,6 @@ func TestSafeFromNode_PreservesAllNodeFields(t *testing.T) {
 	assert.Equal(t, &labelText, extracted.Attrs.Text.Text)
 }
 
-func TestNormalizeDiagramCells_PreservesShape(t *testing.T) {
-	// Create cells with different shapes
-	shapes := []NodeShape{
-		NodeShapeActor,
-		NodeShapeProcess,
-		NodeShapeStore,
-		NodeShapeSecurityBoundary,
-	}
-
-	cells := make([]DfdDiagram_Cells_Item, len(shapes))
-	for i, shape := range shapes {
-		node := Node{
-			Id:    uuid.New(),
-			Shape: shape,
-			Position: &struct {
-				X float32 `json:"x"`
-				Y float32 `json:"y"`
-			}{X: float32(i * 100), Y: float32(i * 100)},
-			Size: &struct {
-				Height float32 `json:"height"`
-				Width  float32 `json:"width"`
-			}{Height: 60, Width: 120},
-		}
-		err := SafeFromNode(&cells[i], node)
-		require.NoError(t, err)
-	}
-
-	// Normalize should not corrupt shapes
-	NormalizeDiagramCells(cells)
-
-	for i, shape := range shapes {
-		extracted, err := cells[i].AsNode()
-		require.NoError(t, err)
-		assert.Equal(t, shape, extracted.Shape,
-			"NormalizeDiagramCells should preserve shape %q", string(shape))
-	}
-}
-
 func TestSanitizeDiagramCellMetadata_PreservesShape(t *testing.T) {
 	// Create an actor node with metadata
 	id := uuid.New()

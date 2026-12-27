@@ -1695,6 +1695,10 @@ func (s *GormDiagramStore) List(offset, limit int, filter func(DfdDiagram) bool)
 
 // CreateWithThreatModel adds a new diagram with a specific threat model ID using GORM
 func (s *GormDiagramStore) CreateWithThreatModel(item DfdDiagram, threatModelID string, idSetter func(DfdDiagram, string) DfdDiagram) (DfdDiagram, error) {
+	if err := validateDiagramCells(item.Cells); err != nil {
+		return item, err
+	}
+
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 
@@ -1824,6 +1828,10 @@ func (s *GormDiagramStore) Create(item DfdDiagram, idSetter func(DfdDiagram, str
 // modified_at can step back by milliseconds; versioned (If-Match) writes are
 // unaffected.
 func (s *GormDiagramStore) update(ctx context.Context, id string, item DfdDiagram, expectedVersion *int) (int, error) {
+	if err := validateDiagramCells(item.Cells); err != nil {
+		return 0, err
+	}
+
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 

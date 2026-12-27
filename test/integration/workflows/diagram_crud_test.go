@@ -417,3 +417,63 @@ func TestDiagramCRUD(t *testing.T) {
 
 	t.Log("✓ All diagram CRUD tests completed successfully")
 }
+
+// TestDiagramRejectsMalformedCellsIntegration checks that a PUT whose cells do
+// not fit together is refused and leaves the stored diagram unchanged.
+func TestDiagramRejectsMalformedCellsIntegration(t *testing.T) {
+	if os.Getenv("INTEGRATION_TESTS") != "true" {
+		t.Skip("Skipping integration test (set INTEGRATION_TESTS=true to run)")
+	}
+	serverURL := os.Getenv("TMI_SERVER_URL")
+	if serverURL == "" {
+		serverURL = "http://localhost:8080"
+	}
+	if err := framework.EnsureOAuthStubRunning(); err != nil {
+		t.Fatalf("OAuth stub not running: %v\nPlease run: make start-oauth-stub", err)
+	}
+	tokens, err := framework.AuthenticateUser(framework.UniqueUserID())
+	framework.AssertNoError(t, err, "Authentication failed")
+	client, err := framework.NewClient(serverURL, tokens)
+	framework.AssertNoError(t, err, "Failed to create integration client")
+
+	do := func(method, path string, body any) *framework.Response {
+		resp, err := client.Do(framework.Request{Method: method, Path: path, Body: body})
+		framework.AssertNoError(t, err, method+" "+path)
+		return resp
+	}
+
+	resp := do("POST", "/threat_models", framework.NewThreatModelFixture().WithName("Malformed Cells"))
+	framework.AssertStatusCreated(t, resp)
+	tmPath := "/threat_models/" + framework.ExtractID(t, resp, "id")
+	defer do("DELETE", tmPath, nil)
+
+	resp = do("POST", tmPath+"/diagrams", map[string]any{"name": "D", "type": "DFD-1.0.0"})
+	framework.AssertStatusCreated(t, resp)
+	path := tmPath + "/diagrams/" + framework.ExtractID(t, resp, "id")
+
+	const nodeID = "44444444-4444-4444-8444-000000000001"
+	node := map[string]any{"id": nodeID, "shape": "process", "x": 1, "y": 2, "width": 120, "height": 60}
+	put := func(cells ...map[string]any) *framework.Response {
+		return do("PUT", path, map[string]any{"name": "D", "type": "DFD-1.0.0", "cells": cells})
+	}
+	framework.AssertStatusOK(t, put(node))
+
+	resp = put(node, map[string]any{
+		"id": "44444444-4444-4444-8444-000000000002", "shape": "flow",
+		"source": map[string]any{"cell": nodeID},
+		"target": map[string]any{"cell": "44444444-4444-4444-8444-000000000003"},
+	})
+	if resp.StatusCode != 400 {
+		t.Fatalf("PUT with an edge to a missing node: got %d: %s", resp.StatusCode, resp.Body)
+	}
+
+	resp = do("GET", path, nil)
+	framework.AssertStatusOK(t, resp)
+	var got struct {
+		Cells []map[string]any `json:"cells"`
+	}
+	framework.AssertNoError(t, json.Unmarshal(resp.Body, &got), "decode diagram")
+	if len(got.Cells) != 1 || got.Cells[0]["id"] != nodeID {
+		t.Fatalf("stored cells changed: %s", resp.Body)
+	}
+}

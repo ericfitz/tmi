@@ -743,6 +743,11 @@ func QuotaExceededError(status int, message string) *RequestError {
 // Delete and read paths have no client input to blame and must use
 // ServerSideErrorToRequestError instead.
 func WriteErrorToRequestError(err error, serverErrorMsg string) *RequestError {
+	// A RequestError from below already carries its status.
+	var reqErr *RequestError
+	if errors.As(err, &reqErr) {
+		return reqErr
+	}
 	var valErr *validation.ValidationError
 	if errors.As(err, &valErr) {
 		return InvalidInputError(valErr.Error())

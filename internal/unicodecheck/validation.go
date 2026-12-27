@@ -14,6 +14,10 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// RefusedCombiningMarkRun is the number of consecutive combining marks that is
+// refused. Ordinary Hindi stacks three.
+const RefusedCombiningMarkRun = 4
+
 // Zero-width characters commonly used in spoofing attacks.
 var zeroWidthChars = []rune{
 	'\u200B', // Zero Width Space
@@ -48,21 +52,35 @@ func ContainsZeroWidthChars(s string) bool {
 	return false
 }
 
-// isIndicScript returns true if the rune belongs to an Indic script Unicode block
-// where ZWNJ has legitimate use for proper text rendering.
+// indicScripts are the scripts in which the zero-width joiner and non-joiner
+// select how letters are drawn.
+var indicScripts = []*unicode.RangeTable{
+	unicode.Devanagari, unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati,
+	unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada,
+	unicode.Malayalam, unicode.Sinhala, unicode.Myanmar, unicode.Khmer,
+}
+
+// isLetterOrMarkOf reports whether r is a letter or mark of one of the scripts.
+func isLetterOrMarkOf(r rune, scripts ...*unicode.RangeTable) bool {
+	return (unicode.IsLetter(r) || unicode.IsMark(r)) && unicode.In(r, scripts...)
+}
+
+// isIndicScript reports whether r is a letter or mark of an Indic script.
 func isIndicScript(r rune) bool {
-	return (r >= '\u0900' && r <= '\u097F') || // Devanagari (Hindi, Sanskrit, Marathi)
-		(r >= '\u0980' && r <= '\u09FF') || // Bengali
-		(r >= '\u0A00' && r <= '\u0A7F') || // Gurmukhi (Punjabi)
-		(r >= '\u0A80' && r <= '\u0AFF') || // Gujarati
-		(r >= '\u0B00' && r <= '\u0B7F') || // Oriya
-		(r >= '\u0B80' && r <= '\u0BFF') || // Tamil
-		(r >= '\u0C00' && r <= '\u0C7F') || // Telugu
-		(r >= '\u0C80' && r <= '\u0CFF') || // Kannada
-		(r >= '\u0D00' && r <= '\u0D7F') || // Malayalam
-		(r >= '\u0D80' && r <= '\u0DFF') || // Sinhala
-		(r >= '\u1000' && r <= '\u109F') || // Myanmar
-		(r >= '\u1780' && r <= '\u17FF') // Khmer
+	return isLetterOrMarkOf(r, indicScripts...)
+}
+
+// runeBefore returns the character that gives runes[i] its context on the left.
+// Vowel signs shared between scripts (Arabic harakat, for one) belong to no
+// script of their own, so they are passed over to reach the letter carrying
+// them. Returns 0 at the start of the string.
+func runeBefore(runes []rune, i int) rune {
+	for i--; i >= 0; i-- {
+		if !unicode.IsMark(runes[i]) || !unicode.Is(unicode.Inherited, runes[i]) {
+			return runes[i]
+		}
+	}
+	return 0
 }
 
 // isEmojiCodepoint returns true if the rune is commonly part of emoji sequences.
@@ -82,44 +100,56 @@ func isEmojiCodepoint(r rune) bool {
 
 // ContainsDangerousZeroWidthChars performs context-aware checking of zero-width
 // characters. Unlike ContainsZeroWidthChars which blocks all zero-width chars,
-// this function allows:
-//   - ZWNJ (U+200C) when appearing between Indic script characters
-//   - ZWJ (U+200D) when appearing between emoji codepoints
+// this function allows what ordinary text needs:
+//   - ZWNJ (U+200C) between two Indic letters or marks, or two Arabic ones
+//   - ZWJ (U+200D) between two Indic letters or marks, or next to an emoji
+//   - LRM and RLM (U+200E, U+200F) next to a Hebrew or Arabic letter or mark,
+//     but not next to another direction mark
 //
-// It always blocks:
-//   - ZWS (U+200B) — truly invisible, no legitimate use in JSON string values
-//   - BOM (U+FEFF) — no legitimate use mid-string
-//   - LRM (U+200E) and RLM (U+200F) — directional marks
+// ZWS (U+200B) and BOM (U+FEFF) are always blocked, as is a joiner at the start
+// or end of the string.
 func ContainsDangerousZeroWidthChars(s string) bool {
 	runes := []rune(s)
 	for i, r := range runes {
+		// 0 stands for "no neighbor"; it belongs to no script.
+		var next rune
+		if i+1 < len(runes) {
+			next = runes[i+1]
+		}
 		switch r {
-		case '\u200B', '\uFEFF', '\u200E', '\u200F':
-			// Always dangerous
+		case '\u200B', '\uFEFF':
 			return true
 		case '\u200C': // ZWNJ
-			// Allow between Indic script characters
-			if i == 0 || i == len(runes)-1 {
-				return true // At boundary — no valid context
-			}
-			prev := runes[i-1]
-			next := runes[i+1]
-			if !isIndicScript(prev) || !isIndicScript(next) {
+			prev := runeBefore(runes, i)
+			indic := isIndicScript(prev) && isIndicScript(next)
+			arabic := isLetterOrMarkOf(prev, unicode.Arabic) && isLetterOrMarkOf(next, unicode.Arabic)
+			if !indic && !arabic {
 				return true
 			}
 		case '\u200D': // ZWJ
-			// Allow between emoji codepoints
-			if i == 0 || i == len(runes)-1 {
+			if i == 0 || next == 0 {
 				return true
 			}
-			prev := runes[i-1]
-			next := runes[i+1]
-			if !isEmojiCodepoint(prev) && !isEmojiCodepoint(next) {
+			indic := isIndicScript(runeBefore(runes, i)) && isIndicScript(next)
+			if !indic && !isEmojiCodepoint(runes[i-1]) && !isEmojiCodepoint(next) {
+				return true
+			}
+		case '\u200E', '\u200F': // LRM, RLM
+			if isDirectionMark(next) || (i > 0 && isDirectionMark(runes[i-1])) {
+				return true
+			}
+			if !isLetterOrMarkOf(runeBefore(runes, i), unicode.Hebrew, unicode.Arabic) &&
+				!isLetterOrMarkOf(next, unicode.Hebrew, unicode.Arabic) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// isDirectionMark reports whether r is LRM or RLM.
+func isDirectionMark(r rune) bool {
+	return r == '\u200E' || r == '\u200F'
 }
 
 // ContainsBidiOverrides checks for bidirectional text override characters
@@ -212,9 +242,8 @@ func IsCombiningMark(r rune) bool {
 }
 
 // HasExcessiveCombiningMarks detects "Zalgo text" abuse by checking for
-// sequences of consecutive combining marks exceeding the given threshold.
-// A threshold of 3 is typical for middleware; use 1 to reject any combining marks
-// in the basic Combining Diacritical Marks range (U+0300-U+036F).
+// runs of consecutive combining marks that reach the given length.
+// Request validation passes RefusedCombiningMarkRun.
 func HasExcessiveCombiningMarks(s string, maxConsecutive int) bool {
 	consecutiveCombining := 0
 	for _, r := range s {

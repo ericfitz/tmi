@@ -5,5 +5,9 @@
   "y": 100,
   "width": 120,
   "height": 60,
-  "label": "New Process"
+  "attrs": {
+    "text": {
+      "text": "New Process"
+    }
+  }
 }

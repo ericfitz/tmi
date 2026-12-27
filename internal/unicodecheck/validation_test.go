@@ -416,3 +416,32 @@ func TestSanitizeForLogging(t *testing.T) {
 		})
 	}
 }
+
+// Ordinary words in scripts that need joiners, direction marks or stacked marks
+// are accepted; the same characters elsewhere are refused.
+func TestOrdinaryScriptText(t *testing.T) {
+	refused := func(s string) bool {
+		return ContainsDangerousZeroWidthChars(s) || ContainsBidiOverrides(s) ||
+			HasExcessiveCombiningMarks(s, RefusedCombiningMarkRun)
+	}
+	accepted := map[string]string{
+		"Hindi":                         "\u091c\u093c\u093f\u0902\u0926\u0917\u0940",
+		"Sinhala":                       "\u0dc1\u0dca\u200d\u0dbb\u0dd3",
+		"Persian":                       "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+		"Arabic":                        "\u0645\u0631\u062d\u0628\u0627\u200f",
+		"Arabic mark after a vowel":     "\u0645\u064e\u200f",
+		"Arabic joiner after a vowel":   "\u0645\u064e\u200c\u062e",
+		"left-to-right mark and Hebrew": "a\u200e\u05d0",
+		"family emoji":                  "\U0001F468\u200d\U0001F469\u200d\U0001F467",
+	}
+	for name, s := range accepted {
+		assert.False(t, refused(s), "%s %+q", name, s)
+	}
+	for _, s := range []string{
+		"a\u200cb", "a\u200db", "a\u200fb", "\u0645\u200cb", "\u0645\u200f\u200f", "\u0645\u200e\u200f\u0645",
+		"a\u064e\u200f", "\u0645\u202e\u0631", "a\u0301\u0301\u0301\u0301",
+		"\u0645\u200c", "\u200c\u0645", "\u0dc1\u0dca\u200d", "\u0964\u200c\u0915",
+	} {
+		assert.True(t, refused(s), "%+q", s)
+	}
+}

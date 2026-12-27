@@ -3,6 +3,9 @@ package api
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // TestNodeUnmarshal_NestedFormat verifies that nodes can be unmarshaled from nested format
@@ -242,8 +245,9 @@ func TestNodeUnmarshal_MissingFields(t *testing.T) {
 	}
 }
 
-// TestNodeUnmarshal_ValidationErrors verifies dimension validation
-func TestNodeUnmarshal_ValidationErrors(t *testing.T) {
+// TestNodeSchemaRejectsSmallDimensions verifies that the Node schema, not the
+// decoder, enforces minimum dimensions
+func TestNodeSchemaRejectsSmallDimensions(t *testing.T) {
 	testCases := []struct {
 		name     string
 		jsonData string
@@ -255,9 +259,9 @@ func TestNodeUnmarshal_ValidationErrors(t *testing.T) {
 				"id": "12345678-1234-1234-1234-123456789012",
 				"shape": "process",
 				"position": {"x": 100, "y": 200},
-				"size": {"width": 30, "height": 60}
+				"size": {"width": 31, "height": 60}
 			}`,
-			errMsg: "width must be at least 40",
+			errMsg: "number must be at least 32",
 		},
 		{
 			name: "Height too small (nested format)",
@@ -267,7 +271,7 @@ func TestNodeUnmarshal_ValidationErrors(t *testing.T) {
 				"position": {"x": 100, "y": 200},
 				"size": {"width": 80, "height": 20}
 			}`,
-			errMsg: "height must be at least 30",
+			errMsg: "number must be at least 30",
 		},
 		{
 			name: "Width too small (flat format)",
@@ -276,10 +280,10 @@ func TestNodeUnmarshal_ValidationErrors(t *testing.T) {
 				"shape": "process",
 				"x": 100,
 				"y": 200,
-				"width": 35,
+				"width": 31,
 				"height": 60
 			}`,
-			errMsg: "width must be at least 40",
+			errMsg: "number must be at least 32",
 		},
 		{
 			name: "Height too small (flat format)",
@@ -291,19 +295,17 @@ func TestNodeUnmarshal_ValidationErrors(t *testing.T) {
 				"width": 80,
 				"height": 25
 			}`,
-			errMsg: "height must be at least 30",
+			errMsg: "number must be at least 30",
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var node Node
-			err := json.Unmarshal([]byte(tc.jsonData), &node)
-			if err == nil {
-				t.Errorf("Expected validation error containing '%s', got nil", tc.errMsg)
-			} else if err.Error() == "" {
-				t.Errorf("Expected error message containing '%s', got empty error", tc.errMsg)
-			}
+			var item DfdDiagram_Cells_Item
+			require.NoError(t, item.UnmarshalJSON([]byte(tc.jsonData)))
+			err := validateCellSchema(item)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.errMsg)
 		})
 	}
 }

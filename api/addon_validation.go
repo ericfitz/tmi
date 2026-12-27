@@ -170,7 +170,8 @@ func ValidateUnicodeContent(value, fieldName string) error {
 	// but this provides defense-in-depth for any code path that calls this directly.
 	normalizedValue := norm.NFC.String(value)
 
-	// Context-aware zero-width check: allows ZWNJ in Indic scripts, ZWJ in emoji
+	// Context-aware zero-width check: joiners and direction marks pass where
+	// Indic, Arabic, Hebrew and emoji text needs them
 	if unicodecheck.ContainsDangerousZeroWidthChars(normalizedValue) {
 		return &RequestError{
 			Status:  400,
@@ -196,9 +197,8 @@ func ValidateUnicodeContent(value, fieldName string) error {
 	}
 
 	// Reject excessive combining marks (Zalgo text prevention).
-	// Threshold of 3 allows legitimate diacritics (1-2 marks per base character)
-	// while blocking stacking attacks that use 3+ consecutive marks.
-	if unicodecheck.HasExcessiveCombiningMarks(normalizedValue, 3) {
+	// Ordinary text stacks up to three marks; longer runs are stacking attacks.
+	if unicodecheck.HasExcessiveCombiningMarks(normalizedValue, unicodecheck.RefusedCombiningMarkRun) {
 		return &RequestError{
 			Status:  400,
 			Code:    errcode.InvalidInput,

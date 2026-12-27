@@ -4,17 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
-	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-// Cell schema validation for write paths that do not pass through the OpenAPI
-// request validator (WebSocket cell add/update). REST PUT is checked by the
-// request validator and PATCH by validatePatchedFields; this applies the same
-// Node/Edge component schemas, with the same pruning of members the schema does
-// not declare, so a cell one path accepts is never rejected by another (#1219).
+// Cell schema validation. The Node and Edge component schemas are closed and are
+// the only definition of a valid cell: a member they do not declare is rejected.
+// validateDiagramCells applies them to every stored diagram; the WebSocket cell
+// operations apply them to each added or updated cell.
 
 var (
 	cellSchemaOnce sync.Once
@@ -51,15 +51,16 @@ func shapeEnumContains(s *openapi3.Schema, shape string) bool {
 	return slices.Contains(p.Value.Enum, any(shape))
 }
 
-// validateCellSchema checks one diagram cell against the Node or Edge schema
-// selected by its shape. An unknown shape is rejected.
+// validateCellSchema checks one diagram cell's bytes and then the Node or Edge
+// schema selected by its shape. An unknown shape is rejected. Errors never name
+// a submitted value or member.
 func validateCellSchema(cell DfdDiagram_Cells_Item) error {
 	if err := loadCellSchemas(); err != nil {
 		return err
 	}
 	shape, err := cell.Discriminator()
 	if err != nil {
-		return fmt.Errorf("cell has no readable shape: %w", err)
+		return fmt.Errorf("cell has no readable shape")
 	}
 	var schema *openapi3.Schema
 	switch {
@@ -68,35 +69,49 @@ func validateCellSchema(cell DfdDiagram_Cells_Item) error {
 	case shapeEnumContains(cellNodeSchema, shape):
 		schema = cellNodeSchema
 	default:
-		return fmt.Errorf("unknown cell shape %q", shape)
+		return fmt.Errorf("unknown cell shape")
 	}
 	raw, err := cell.MarshalJSON()
 	if err != nil {
 		return fmt.Errorf("cell cannot be serialized: %w", err)
 	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return fmt.Errorf("cell is not a JSON object: %w", err)
+	// The sanitizer's struct decode merges repeated members that a map decode
+	// drops, so either of these would let what is checked differ from what is
+	// stored.
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("cell is not valid UTF-8")
 	}
-	if err := schema.VisitJSON(pruneToSchema(value, schema, 0)); err != nil {
-		return fmt.Errorf("cell does not match the %s schema: %s", shape, patchSchemaReason(err))
+	if validateNoDuplicateKeys(raw) != nil {
+		return fmt.Errorf("cell has a repeated member name or cannot be parsed")
+	}
+	var value map[string]any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("cell is not a JSON object")
+	}
+	if hasProblematicUnicodeDeep(value) {
+		return fmt.Errorf("cell contains unsupported Unicode characters")
+	}
+	if err := schema.VisitJSON(value); err != nil {
+		reason := patchSchemaReason(err)
+		// kin-openapi names the member, which the sender chose.
+		if strings.HasSuffix(reason, " is unsupported") {
+			reason = "undeclared member"
+		}
+		return fmt.Errorf("cell does not match the %s schema: %s", shape, reason)
+	}
+	// The Node schema cannot require one of its two geometry forms.
+	if schema == cellNodeSchema && !hasMembers(value, "x", "y", "width", "height") && !hasMembers(value, "position", "size") {
+		return fmt.Errorf("node must have x, y, width and height, or position and size")
 	}
 	return nil
 }
 
-// rejectSchemaInvalidCell returns a failed result when an add or update
-// operation carries a cell that violates its schema, or nil to proceed.
-func rejectSchemaInvalidCell(cellOp CellOperation) *OperationValidationResult {
-	if cellOp.Data == nil || (cellOp.Operation != "add" && cellOp.Operation != cellOperationTypeUpdate) {
-		return nil
-	}
-	if err := validateCellSchema(*cellOp.Data); err != nil {
-		slogging.Get().Info("Rejected WebSocket cell %s operation for cell %s: %v", cellOp.Operation, cellOp.ID, err)
-		return &OperationValidationResult{
-			Valid:         false,
-			Reason:        wsReasonCellSchemaInvalid,
-			CellsModified: []string{cellOp.ID},
+// hasMembers reports whether every named member is present.
+func hasMembers(object map[string]any, names ...string) bool {
+	for _, name := range names {
+		if _, ok := object[name]; !ok {
+			return false
 		}
 	}
-	return nil
+	return true
 }

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -491,4 +493,22 @@ func TestBoundaryValueValidationMiddleware(t *testing.T) {
 		// Middleware passes through, handler still runs
 		assert.Equal(t, http.StatusOK, w.Code)
 	})
+}
+
+// Input the decoder cannot finish must end the repeated-member walk with an
+// error, not loop or pass.
+func TestValidateNoDuplicateKeysAlwaysEnds(t *testing.T) {
+	for name, input := range map[string]string{
+		"nested past the decoder limit": strings.Repeat("[", 12000) + strings.Repeat("]", 12000),
+		"syntax error inside an array":  `[x]`,
+	} {
+		done := make(chan error, 1)
+		go func() { done <- validateNoDuplicateKeys([]byte(input)) }()
+		select {
+		case err := <-done:
+			assert.Error(t, err, name)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: walk did not end", name)
+		}
+	}
 }

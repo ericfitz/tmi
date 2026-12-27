@@ -61,63 +61,6 @@ func TestValidateCellSchema(t *testing.T) {
 	})
 }
 
-func TestCellOperationProcessor_RejectsSchemaInvalidCell(t *testing.T) {
-	existingID := uuid.New().String()
-	existing := edgeWithMetadata(t, existingID, []Metadata{{Key: "port", Value: "443"}})
-
-	for _, op := range []string{"add", cellOperationTypeUpdate} {
-		t.Run(op, func(t *testing.T) {
-			diagramID := NewUUID()
-			diagram := &DfdDiagram{Id: &diagramID, Cells: []DfdDiagram_Cells_Item{existing}}
-			currentState := map[string]*DfdDiagram_Cells_Item{existingID: &diagram.Cells[0]}
-
-			cellID := existingID
-			if op == "add" {
-				cellID = uuid.New().String()
-			}
-			bad := edgeWithMetadata(t, cellID, emptyPortMetadata)
-
-			processor := &CellOperationProcessor{}
-			result := processor.validateAndProcessCellOperation(diagram, currentState, CellOperation{ID: cellID, Operation: op, Data: &bad})
-
-			assert.False(t, result.Valid)
-			assert.Equal(t, wsReasonCellSchemaInvalid, result.Reason)
-			assert.False(t, result.StateChanged)
-			require.Len(t, diagram.Cells, 1, "diagram must be unchanged")
-			stored, err := diagram.Cells[0].AsEdge()
-			require.NoError(t, err)
-			assert.Equal(t, "443", (*stored.Data.UnderscoreMetadata)[0].Value)
-		})
-	}
-}
-
-func TestDiagramSession_RejectsSchemaInvalidCell(t *testing.T) {
-	existingID := uuid.New().String()
-	existing := edgeWithMetadata(t, existingID, []Metadata{{Key: "port", Value: "443"}})
-
-	for _, op := range []string{"add", cellOperationTypeUpdate} {
-		t.Run(op, func(t *testing.T) {
-			diagramID := NewUUID()
-			diagram := &DfdDiagram{Id: &diagramID, Cells: []DfdDiagram_Cells_Item{existing}}
-			currentState := map[string]*DfdDiagram_Cells_Item{existingID: &diagram.Cells[0]}
-
-			cellID := existingID
-			if op == "add" {
-				cellID = uuid.New().String()
-			}
-			bad := edgeWithMetadata(t, cellID, emptyPortMetadata)
-
-			// No Hub: an invalid cell must be rejected before any save is attempted.
-			session := &DiagramSession{}
-			result := session.validateAndProcessCellOperation(diagram, currentState, CellOperation{ID: cellID, Operation: op, Data: &bad})
-
-			assert.False(t, result.Valid)
-			assert.Equal(t, wsReasonCellSchemaInvalid, result.Reason)
-			require.Len(t, diagram.Cells, 1, "diagram must be unchanged")
-		})
-	}
-}
-
 // TestOpenAPIValidation_PutDiagramRejectsEmptyMetadataValue pins the REST PUT
 // path, which the OpenAPI request validator already covers.
 func TestOpenAPIValidation_PutDiagramRejectsEmptyMetadataValue(t *testing.T) {
@@ -138,4 +81,37 @@ func TestOpenAPIValidation_PutDiagramRejectsEmptyMetadataValue(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
+// The contract accepts what the tmi-ux editor produces.
+func TestCellSchemaAcceptsEditorOutput(t *testing.T) {
+	decode := func(t *testing.T, body string) DfdDiagram_Cells_Item {
+		t.Helper()
+		var item DfdDiagram_Cells_Item
+		require.NoError(t, item.UnmarshalJSON([]byte(body)))
+		return item
+	}
+	id := uuid.New().String()
+	node := func(extra string) string {
+		return `{"id":"` + id + `","shape":"process","position":{"x":1,"y":2},` + extra + `}`
+	}
+
+	t.Run("multi-line edge label", func(t *testing.T) {
+		item := decode(t, `{"id":"`+id+`","shape":"flow","source":{"cell":"`+uuid.New().String()+
+			`"},"target":{"cell":"`+uuid.New().String()+`"},"labels":[{"attrs":{"text":{"text":"a\nb"}}}]}`)
+		require.NoError(t, validateCellSchema(item))
+		_, err := item.AsEdge()
+		require.NoError(t, err)
+	})
+
+	t.Run("port label survives metadata sanitizing", func(t *testing.T) {
+		cells := []DfdDiagram_Cells_Item{decode(t, node(`"size":{"width":80,"height":60},`+
+			`"data":{"_metadata":[{"key":"k","value":"v"}]},`+
+			`"ports":{"items":[{"id":"p1","group":"in","label":{"text":"p","position":{"name":"outside"}}}]}`))}
+		require.NoError(t, validateCellSchema(cells[0]))
+		require.NoError(t, SanitizeDiagramCellMetadata(cells))
+		raw, err := cells[0].MarshalJSON()
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"label":{"position":{"name":"outside"},"text":"p"}`)
+	})
 }
