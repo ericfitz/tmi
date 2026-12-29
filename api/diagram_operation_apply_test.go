@@ -105,6 +105,28 @@ func TestDiagramOperation_AcceptedRaisesVectorOnceAndBroadcastsCleanedData(t *te
 	assert.Equal(t, "v", (*node.Data.UnderscoreMetadata)[0].Value)
 }
 
+func TestDiagramOperation_CombiningMarkAfterNewlineBroadcastsAndStores(t *testing.T) {
+	f := newLiveFixture(t)
+	nodeA := strings.Replace(flatNodeA, `"x":1`, `"x":1,"attrs":{"text":{"text":"a\n`+"\u0303cafe\u0301"+`"}}`, 1)
+
+	f.send(t, f.sender, cellOpJSON("add", vNodeA, nodeA))
+
+	after := f.stored(t)
+	require.Len(t, after.Cells, 1)
+	storedNode, err := after.Cells[0].AsNode()
+	require.NoError(t, err)
+	require.NotNil(t, storedNode.Attrs)
+	require.NotNil(t, storedNode.Attrs.Text)
+	require.NotNil(t, storedNode.Attrs.Text.Text)
+	assert.Equal(t, "a\n\u0303caf\u00e9", *storedNode.Attrs.Text.Text)
+
+	event := received[DiagramOperationEvent](t, f.other)
+	require.Len(t, event.Operation.Cells, 1)
+	broadcastNode, err := event.Operation.Cells[0].Data.AsNode()
+	require.NoError(t, err)
+	assert.Equal(t, "a\n\u0303caf\u00e9", *broadcastNode.Attrs.Text.Text)
+}
+
 func TestDiagramOperation_ConcurrentEditsAreBothStored(t *testing.T) {
 	f := newLiveFixture(t)
 
@@ -272,6 +294,49 @@ func TestApplyCellOperations_Accepts(t *testing.T) {
 		raw, err := got[0].MarshalJSON()
 		require.NoError(t, err)
 		assert.Contains(t, string(raw), "\u00e9")
+	})
+
+	t.Run("combining mark after JSON escape in cell label is preserved and NFC-normalized", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			rawText string
+			want    string
+		}{
+			{
+				name:    "newline followed by combining tilde",
+				rawText: `a\n` + "\u0303" + `b`,
+				want:    "a\n\u0303b",
+			},
+			{
+				name:    "newline followed by combining tilde and NFD accent",
+				rawText: `a\n` + "\u0303e\u0301b",
+				want:    "a\n\u0303\u00e9b",
+			},
+			{
+				name:    "escaped n followed by literal combining tilde",
+				rawText: `a\u006e` + "\u0303" + `b`,
+				want:    "a\u00f1b",
+			},
+			{
+				name:    "escaped combining acute",
+				rawText: `e\u0301`,
+				want:    "\u00e9",
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				nodeJSON := strings.Replace(flatNodeA, `"x":1`, `"x":1,"attrs":{"text":{"text":"`+tc.rawText+`"}}`, 1)
+				got, _, err := applyCellOperations(nil, patchOp(t, "patch", cellOpJSON("add", vNodeA, nodeJSON)))
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				node, err := got[0].AsNode()
+				require.NoError(t, err)
+				require.NotNil(t, node.Attrs)
+				require.NotNil(t, node.Attrs.Text)
+				require.NotNil(t, node.Attrs.Text.Text)
+				assert.Equal(t, tc.want, *node.Attrs.Text.Text)
+			})
+		}
 	})
 }
 

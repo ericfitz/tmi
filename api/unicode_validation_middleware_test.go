@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/unicode/norm"
 )
 
 func TestUnicodeNormalizationMiddleware(t *testing.T) {
@@ -403,6 +405,226 @@ func TestUnicodeNormalizationMiddleware(t *testing.T) {
 		// The combining character should have been normalized to precomposed form
 		// Note: This test verifies the middleware runs, actual NFC normalization
 		// converts 'e' + '\u0301' to 'é' (\u00e9)
+	})
+
+	t.Run("combining mark after JSON escape does not corrupt JSON syntax", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			contentType string
+			body        string
+			wantField   string
+		}{
+			{
+				name:        "newline escape followed by literal combining tilde",
+				contentType: "application/json",
+				body:        `{"text": "a\n` + "\u0303" + `b"}`,
+				wantField:   "a\n\u0303b",
+			},
+			{
+				name:        "newline escape followed by literal combining acute",
+				contentType: "application/json",
+				body:        `{"text": "a\n` + "\u0301" + `b"}`,
+				wantField:   "a\n\u0301b",
+			},
+			{
+				name:        "newline escape followed by literal combining cedilla",
+				contentType: "application/json",
+				body:        `{"text": "a\n` + "\u0327" + `b"}`,
+				wantField:   "a\n\u0327b",
+			},
+			{
+				name:        "carriage return escape followed by literal combining acute",
+				contentType: "application/json",
+				body:        `{"text": "a\r` + "\u0301" + `b"}`,
+				wantField:   "a\r\u0301b",
+			},
+			{
+				name:        "tab escape followed by literal combining cedilla",
+				contentType: "application/json",
+				body:        `{"text": "a\t` + "\u0327" + `b"}`,
+				wantField:   "a\t\u0327b",
+			},
+			{
+				name:        "unicode escape ending in hex letter followed by literal combining tilde",
+				contentType: "application/json",
+				body:        `{"text": "a\u000a` + "\u0303" + `b"}`,
+				wantField:   "a\n\u0303b",
+			},
+			{
+				name:        "escaped letter n followed by literal combining tilde composes to ñ",
+				contentType: "application/json",
+				body:        `{"text": "a\u006e` + "\u0303" + `b"}`,
+				wantField:   "a\u00f1b",
+			},
+			{
+				name:        "newline plus combining mark alongside decomposed text in same string",
+				contentType: "application/json",
+				body:        `{"text": "a\n` + "\u0303cafe\u0301" + `"}`,
+				wantField:   "a\n\u0303caf\u00e9",
+			},
+			{
+				name:        "escaped combining acute composes to precomposed é",
+				contentType: "application/json",
+				body:        `{"text": "cafe\u0301"}`,
+				wantField:   "caf\u00e9",
+			},
+			{
+				name:        "escaped backslash before n plus combining tilde composes literal n",
+				contentType: "application/json",
+				body:        `{"text": "a\\n` + "\u0303" + `b"}`,
+				wantField:   "a\\\u00f1b",
+			},
+			{
+				name:        "html characters stay unescaped when NFC re-encodes string",
+				contentType: "application/json",
+				body:        `{"text": "<b>cafe\u0301</b>"}`,
+				wantField:   "<b>caf\u00e9</b>",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				router := gin.New()
+				router.Use(UnicodeNormalizationMiddleware())
+				router.Use(StrictJSONValidationMiddleware())
+
+				var got struct {
+					Text string `json:"text"`
+				}
+				var rawSeen string
+				router.POST("/test", func(c *gin.Context) {
+					b, err := io.ReadAll(c.Request.Body)
+					require.NoError(t, err)
+					rawSeen = string(b)
+					require.NoError(t, json.Unmarshal(b, &got))
+					c.JSON(http.StatusOK, gin.H{"status": "ok"})
+				})
+
+				req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(tc.body))
+				req.Header.Set("Content-Type", tc.contentType)
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+
+				require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+				assert.Equal(t, tc.wantField, got.Text)
+				assert.Equal(t, norm.NFC.String(got.Text), got.Text, "decoded text must be in NFC form")
+				if tc.wantField == "<b>caf\u00e9</b>" {
+					assert.Contains(t, rawSeen, `"<b>caf`+"\u00e9"+`</b>"`)
+				}
+			})
+		}
+	})
+
+	t.Run("json patch with combining mark after newline passes and normalizes", func(t *testing.T) {
+		router := gin.New()
+		router.Use(UnicodeNormalizationMiddleware())
+		router.Use(StrictJSONValidationMiddleware())
+
+		var ops []map[string]any
+		router.PATCH("/test", func(c *gin.Context) {
+			b, err := io.ReadAll(c.Request.Body)
+			require.NoError(t, err)
+			require.NoError(t, json.Unmarshal(b, &ops))
+			c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		})
+
+		body := `[{"op":"replace","path":"/name","value":"a\n` + "\u0303cafe\u0301" + `"}]`
+		req := httptest.NewRequest("PATCH", "/test", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json-patch+json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+		require.Len(t, ops, 1)
+		assert.Equal(t, "a\n\u0303caf\u00e9", ops[0]["value"])
+	})
+
+	t.Run("preserves strict JSON checks, numeric precision, and problematic Unicode rejection", func(t *testing.T) {
+		t.Run("duplicate keys still rejected by StrictJSONValidationMiddleware", func(t *testing.T) {
+			router := gin.New()
+			router.Use(UnicodeNormalizationMiddleware())
+			router.Use(StrictJSONValidationMiddleware())
+			router.POST("/test", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			for _, body := range []string{
+				`{"name":"a","name":"b"}`,
+				`{"caf` + "\u00e9" + `":"a","cafe` + "\u0301" + `":"b"}`,
+			} {
+				req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+				assert.Equal(t, http.StatusBadRequest, w.Code, "body=%s", body)
+			}
+		})
+
+		t.Run("problematic Unicode in shadowed duplicate key still rejected", func(t *testing.T) {
+			router := gin.New()
+			router.Use(UnicodeNormalizationMiddleware())
+			router.POST("/test", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(`{"name":"bad\u200b","name":"good"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		t.Run("zalgo and zero-width after newline escape still rejected", func(t *testing.T) {
+			router := gin.New()
+			router.Use(UnicodeNormalizationMiddleware())
+			router.POST("/test", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			for _, body := range []string{
+				`{"text":"a\n` + "\u0300\u0301\u0302\u0303" + `b"}`,
+				`{"text":"a\n` + "\u0303" + `\u200bb"}`,
+				`{"text":"a\u0000b"}`,
+			} {
+				req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+				assert.Equal(t, http.StatusBadRequest, w.Code, "body=%s", body)
+			}
+		})
+
+		t.Run("trailing garbage still rejected by StrictJSONValidationMiddleware", func(t *testing.T) {
+			router := gin.New()
+			router.Use(UnicodeNormalizationMiddleware())
+			router.Use(StrictJSONValidationMiddleware())
+			router.POST("/test", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+			body := `{"text":"a\n` + "\u0303" + `b"}trailing`
+			req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		t.Run("large integers preserved verbatim alongside NFC normalization", func(t *testing.T) {
+			router := gin.New()
+			router.Use(UnicodeNormalizationMiddleware())
+			router.Use(StrictJSONValidationMiddleware())
+
+			var rawBody string
+			router.POST("/test", func(c *gin.Context) {
+				b, err := io.ReadAll(c.Request.Body)
+				require.NoError(t, err)
+				rawBody = string(b)
+				c.Status(http.StatusOK)
+			})
+
+			body := `{"id": 9007199254740993, "text": "cafe` + "\u0301" + `"}`
+			req := httptest.NewRequest("POST", "/test", bytes.NewBufferString(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Contains(t, rawBody, "9007199254740993")
+			assert.Contains(t, rawBody, "caf\u00e9")
+		})
 	})
 }
 
