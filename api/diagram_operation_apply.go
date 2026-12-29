@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/ericfitz/tmi/internal/slogging"
-	"golang.org/x/text/unicode/norm"
 )
 
 // cellOperationRejection says why a live edit was refused. Message names cells
@@ -41,7 +40,7 @@ func cleanCellOperation(op CellOperation) (CellOperation, error) {
 	}
 	// NFC as REST bodies get; validateCellSchema runs the character check.
 	var data DfdDiagram_Cells_Item
-	if err := data.UnmarshalJSON([]byte(norm.NFC.String(string(raw)))); err != nil {
+	if err := data.UnmarshalJSON([]byte(normalizeJSONStrings(string(raw)))); err != nil {
 		return op, errors.New("cell cannot be decoded")
 	}
 	// The schema judges the data as received, before anything re-encodes it.

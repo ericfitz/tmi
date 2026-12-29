@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ericfitz/tmi/internal/errcode"
 	"github.com/ericfitz/tmi/internal/slogging"
@@ -66,18 +67,154 @@ func UnicodeNormalizationMiddleware() gin.HandlerFunc {
 	}
 }
 
-// normalizeAndCheckUnicode NFC-normalizes JSON text and reports whether it is
-// free of the characters the service refuses, written literally or as JSON
-// escapes.
+// normalizeAndCheckUnicode NFC-normalizes each JSON string literal in text and
+// reports whether text is free of the characters the service refuses, written
+// literally or as JSON escapes. Normalizing decoded string values rather than
+// raw JSON text prevents combining marks after escapes such as \n, \r, \t, or
+// \uXXXX from composing with the escape letter and breaking JSON syntax.
 func normalizeAndCheckUnicode(text string) (string, bool) {
-	normalized := norm.NFC.String(text)
-	if hasProblematicUnicode(normalized) {
-		return normalized, false
+	return scanAndNormalizeJSONStrings(text, true)
+}
+
+// normalizeJSONStrings applies Unicode NFC normalization to each valid JSON
+// string literal in text without altering JSON syntax, escape sequences,
+// duplicate keys, numeric formatting, or invalid UTF-8/syntax tokens.
+func normalizeJSONStrings(text string) string {
+	normalized, _ := scanAndNormalizeJSONStrings(text, false)
+	return normalized
+}
+
+func scanAndNormalizeJSONStrings(text string, checkUnicode bool) (string, bool) {
+	var out strings.Builder
+	var wrote bool
+	pos := 0
+	n := len(text)
+
+	writePending := func(upTo int) {
+		if !wrote {
+			out.Grow(n)
+			out.WriteString(text[:upTo])
+			wrote = true
+		}
 	}
-	if decoded, ok := decodeJSONForUnicodeScan(normalized); ok && hasProblematicUnicodeDeep(decoded) {
-		return normalized, false
+
+	appendSpan := func(span string) bool {
+		if checkUnicode && hasProblematicUnicode(span) {
+			return false
+		}
+		if wrote {
+			out.WriteString(span)
+		}
+		return true
 	}
-	return normalized, true
+
+	for pos < n {
+		quoteIdx := strings.IndexByte(text[pos:], '"')
+		if quoteIdx < 0 {
+			if !appendSpan(text[pos:]) {
+				return "", false
+			}
+			break
+		}
+
+		start := pos + quoteIdx
+		if start > pos && !appendSpan(text[pos:start]) {
+			return "", false
+		}
+
+		end := findJSONStringEnd(text, start)
+		if end < 0 {
+			// Unterminated string literal (malformed JSON): preserve verbatim so
+			// ordinary JSON validation reports the syntax error, while still
+			// rejecting problematic Unicode in the raw remainder.
+			if !appendSpan(text[start:]) {
+				return "", false
+			}
+			break
+		}
+
+		rawLit := text[start : end+1]
+		replacement, ok := normalizeJSONStringLiteral(rawLit, checkUnicode)
+		if !ok {
+			return "", false
+		}
+		if replacement != rawLit {
+			writePending(start)
+		}
+		if wrote {
+			out.WriteString(replacement)
+		}
+		pos = end + 1
+	}
+
+	if wrote {
+		return out.String(), true
+	}
+	return text, true
+}
+
+// normalizeJSONStringLiteral decodes a single JSON string literal, applies NFC
+// normalization to the decoded value, checks problematic Unicode when requested,
+// and re-encodes only when NFC changes the decoded string.
+func normalizeJSONStringLiteral(rawLit string, checkUnicode bool) (string, bool) {
+	if !utf8.ValidString(rawLit) {
+		if checkUnicode && hasProblematicUnicode(rawLit) {
+			return "", false
+		}
+		return rawLit, true
+	}
+
+	var decoded string
+	if err := json.Unmarshal([]byte(rawLit), &decoded); err != nil {
+		if checkUnicode && hasProblematicUnicode(rawLit) {
+			return "", false
+		}
+		return rawLit, true
+	}
+
+	nfc := norm.NFC.String(decoded)
+	if checkUnicode && hasProblematicUnicode(nfc) {
+		return "", false
+	}
+	if nfc == decoded {
+		return rawLit, true
+	}
+	encoded, err := marshalJSONString(nfc)
+	if err != nil {
+		return rawLit, true
+	}
+	return encoded, true
+}
+
+// findJSONStringEnd returns the index of the closing '"' for a JSON string
+// literal starting at start (where text[start] == '"'), or -1 if unterminated.
+func findJSONStringEnd(text string, start int) int {
+	escaped := false
+	for i := start + 1; i < len(text); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch text[i] {
+		case '\\':
+			escaped = true
+		case '"':
+			return i
+		}
+	}
+	return -1
+}
+
+// marshalJSONString encodes s as a JSON string literal without HTML-escaping
+// '<', '>', or '&'.
+func marshalJSONString(s string) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
 // hasProblematicUnicode checks for zero-width characters, bidirectional overrides, and other problematic Unicode.
@@ -91,18 +228,6 @@ func hasProblematicUnicode(s string) bool {
 		unicodecheck.ContainsFullwidthStructuralChars(s) ||
 		unicodecheck.ContainsControlChars(s) ||
 		unicodecheck.HasExcessiveCombiningMarks(s, unicodecheck.RefusedCombiningMarkRun)
-}
-
-// decodeJSONForUnicodeScan parses a request body so its strings can be checked
-// after JSON escape sequences have been resolved. Reports false when the body is
-// not valid JSON, in which case the caller skips the deep scan and lets ordinary
-// request validation reject it.
-func decodeJSONForUnicodeScan(body string) (any, bool) {
-	var decoded any
-	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
-		return nil, false
-	}
-	return decoded, true
 }
 
 // hasProblematicUnicodeDeep walks a decoded JSON value and reports whether any
