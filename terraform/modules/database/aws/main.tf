@@ -97,5 +97,13 @@ resource "aws_db_instance" "tmi" {
     Name = "${var.name_prefix}-postgres"
   })
 
+  # AWS owns the live minor version (auto_minor_version_upgrade), so the
+  # configured version applies only at creation. Without this, every plan
+  # modifies the instance back to engine_version. For a deliberate major
+  # upgrade, remove this block for that apply.
+  lifecycle {
+    ignore_changes = [engine_version]
+  }
+
   depends_on = [aws_cloudwatch_log_group.postgresql]
 }

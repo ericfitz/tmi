@@ -7,9 +7,9 @@ variable "name_prefix" {
 }
 
 variable "engine_version" {
-  description = "PostgreSQL engine version"
+  description = "PostgreSQL major version, used at creation; AWS manages the live minor version"
   type        = string
-  default     = "16.4"
+  default     = "16"
 }
 
 variable "instance_class" {
