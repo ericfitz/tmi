@@ -27,6 +27,10 @@ updates:
       # Pulled in by google.golang.org/protobuf which is itself transitive via gin.
       # Will disappear when upstream deps drop it. Cannot pin in go.mod (go mod tidy removes it).
       - dependency-name: "github.com/golang/protobuf"
+      # Kubernetes 0.38 does not build with controller-runtime v0.25.x; remove
+      # this when #1373 moves them together. Patch releases still come through.
+      - dependency-name: "k8s.io/*"
+        update-types: ["version-update:semver-minor"]
 
   # Nested Go modules. The repo has three go.mod files, and a bump that reaches
   # only "/" leaves the others pinned to older versions of the same packages.
