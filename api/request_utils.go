@@ -640,6 +640,18 @@ func StoreErrorToRequestError(err error, notFoundMsg, serverErrorMsg string) *Re
 	return ServerError(serverErrorMsg)
 }
 
+// storeLookupError converts a failed lookup like StoreErrorToRequestError, and
+// logs the underlying error when the result is a 5xx, so an outage is never
+// reported as a missing object nor lost (#1405). Callers that already log the
+// error use StoreErrorToRequestError directly.
+func storeLookupError(c *gin.Context, err error, notFoundMsg, serverErrorMsg string) *RequestError {
+	reqErr := StoreErrorToRequestError(err, notFoundMsg, serverErrorMsg)
+	if reqErr.Status >= http.StatusInternalServerError {
+		slogging.Get().WithContext(c).Error("%s: %v", serverErrorMsg, err)
+	}
+	return reqErr
+}
+
 // codeStr returns a pointer to the string form of a details.code reason.
 func codeStr(c errcode.Code) *string {
 	s := string(c)

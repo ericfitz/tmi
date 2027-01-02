@@ -275,7 +275,7 @@ func checkAutomationRole(c *gin.Context) bool {
 // "userRole" context key (preserving handler expectations from the legacy
 // ThreatModelMiddleware) and records access for embedding idle cleanup.
 //
-// Returns true on allow, false after writing a 401/403/404/503 response.
+// Returns true on allow, false after writing a 401/403/404/500/503 response.
 func enforceOwnership(c *gin.Context, ownership Ownership) bool {
 	logger := slogging.Get().WithContext(c)
 
@@ -335,11 +335,8 @@ func enforceOwnership(c *gin.Context, ownership Ownership) bool {
 
 	authorization, owner, err := loadMiddlewareAuthData(c.Request.Context(), tmID, isRestoreRoute)
 	if err != nil {
-		logger.Debug("AuthzMiddleware: threat model not found %s: %v", tmID, err)
-		c.AbortWithStatusJSON(http.StatusNotFound, Error{
-			Error:            ErrorError(errcode.NotFound),
-			ErrorDescription: "Threat model not found",
-		})
+		logger.Debug("AuthzMiddleware: cannot load threat model %s: %v", tmID, err)
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return false
 	}
 

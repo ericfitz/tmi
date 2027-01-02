@@ -325,7 +325,7 @@ func TestGetAddon(t *testing.T) {
 		r := setupAddonHandlerTest(mockStore, false)
 
 		addonID := uuid.New()
-		mockStore.On("Get", mock.Anything, addonID).Return(nil, errors.New("not found"))
+		mockStore.On("Get", mock.Anything, addonID).Return(nil, ErrAddonNotFound)
 
 		req := httptest.NewRequest("GET", "/addons/"+addonID.String(), nil)
 		w := httptest.NewRecorder()
@@ -709,7 +709,7 @@ func TestDeleteAddon(t *testing.T) {
 		addonID := uuid.New()
 
 		mockStore.On("CountActiveInvocations", mock.Anything, addonID).Return(0, nil)
-		mockStore.On("Delete", mock.Anything, addonID).Return(errors.New("not found"))
+		mockStore.On("Delete", mock.Anything, addonID).Return(ErrAddonNotFound)
 
 		req := httptest.NewRequest("DELETE", "/addons/"+addonID.String(), nil)
 		w := httptest.NewRecorder()

@@ -22,7 +22,7 @@ func (s *Server) GetEmbeddingConfig(c *gin.Context, threatModelId ThreatModelId)
 
 	// Verify threat model exists
 	if _, err := ThreatModelStore.Get(tmID); err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -81,7 +81,7 @@ func (s *Server) IngestEmbeddings(c *gin.Context, threatModelId ThreatModelId) {
 
 	// Verify threat model exists
 	if _, err := ThreatModelStore.Get(tmID); err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -192,7 +192,7 @@ func (s *Server) DeleteEmbeddings(c *gin.Context, threatModelId ThreatModelId, p
 
 	// Verify threat model exists
 	if _, err := ThreatModelStore.Get(tmID); err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 

@@ -23,7 +23,7 @@ func HandleRestoreThreatModel(c *gin.Context, threatModelId string) {
 	// Verify entity is actually deleted
 	tm, err := ThreatModelStore.GetIncludingDeleted(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 	if tm.DeletedAt == nil {
@@ -76,7 +76,7 @@ func restoreSubEntity(c *gin.Context, threatModelId, entityId, entityType string
 	// Check that the parent threat model is not deleted
 	tm, err := ThreatModelStore.GetIncludingDeleted(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 	if tm.DeletedAt != nil {

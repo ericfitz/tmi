@@ -519,10 +519,10 @@ func (h *AuditHandler) getSubResourceAuditTrail(c *gin.Context, threatModelId Th
 // validateThreatModelAccess and validateThreatModelWriteAccess kept their
 // names so that callers don't need a churn rebase — the real check moved
 // to the middleware.
-func (h *AuditHandler) validateThreatModelAccess(_ *gin.Context, threatModelID string) (*ThreatModel, error) {
+func (h *AuditHandler) validateThreatModelAccess(c *gin.Context, threatModelID string) (*ThreatModel, error) {
 	tm, err := ThreatModelStore.Get(threatModelID)
 	if err != nil {
-		return nil, NotFoundError("Threat model not found")
+		return nil, storeLookupError(c, err, "Threat model not found", "Failed to load threat model")
 	}
 	return &tm, nil
 }

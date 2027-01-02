@@ -342,11 +342,8 @@ func threatModelMiddlewareLegacy(c *gin.Context, logger slogging.SimpleLogger) {
 
 	authorization, owner, err := loadMiddlewareAuthData(c.Request.Context(), id, isRestoreRoute)
 	if err != nil {
-		logger.Debug("Threat model not found: %s, error: %v", id, err)
-		c.AbortWithStatusJSON(http.StatusNotFound, Error{
-			Error:            ErrorError(errcode.NotFound),
-			ErrorDescription: "Threat model not found",
-		})
+		logger.Debug("Cannot load threat model %s: %v", id, err)
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 

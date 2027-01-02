@@ -244,7 +244,12 @@ func (sm *TimmySessionManager) HandleMessage(
 	// Get session
 	session, err := GlobalTimmySessionStore.Get(ctx, sessionID)
 	if err != nil {
-		return nil, WithDetailCode(NotFoundError("session not found"), errcode.DetailSessionNotFound)
+		// The store logs the failure.
+		reqErr := StoreErrorToRequestError(err, "session not found", "Failed to load session")
+		if reqErr.Status == http.StatusNotFound {
+			reqErr = WithDetailCode(reqErr, errcode.DetailSessionNotFound)
+		}
+		return nil, reqErr
 	}
 
 	const sessionStatusActive = "active"

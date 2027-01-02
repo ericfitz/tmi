@@ -117,8 +117,7 @@ func (h *GenericMetadataHandler) checkParentExists(c *gin.Context, entityUUID uu
 		return true
 	}
 	if err := h.verifyParent(c.Request.Context(), entityUUID); err != nil {
-		entityLabel := h.entityType
-		HandleRequestError(c, NotFoundError(entityLabel+" not found"))
+		HandleRequestError(c, storeLookupError(c, err, h.entityType+" not found", "Failed to load "+h.entityType))
 		return false
 	}
 	return true
@@ -184,7 +183,7 @@ func (h *GenericMetadataHandler) GetByKey(c *gin.Context) {
 	metadata, err := h.metadataStore.Get(c.Request.Context(), h.entityType, entityID, key)
 	if err != nil {
 		logger.Error("Failed to retrieve %s metadata key '%s' for %s: %v", h.entityType, key, entityID, err)
-		HandleRequestError(c, NotFoundError("Metadata entry not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "Metadata entry not found", "Failed to load metadata entry"))
 		return
 	}
 

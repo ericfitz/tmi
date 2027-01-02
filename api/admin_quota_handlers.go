@@ -78,7 +78,7 @@ func (s *Server) GetUserAPIQuota(c *gin.Context, userId openapi_types.UUID) {
 	quota, err := GlobalUserAPIQuotaStore.Get(c.Request.Context(), userID.String())
 	if err != nil {
 		logger.Error("User API quota not found for user %s: %v", userID, err)
-		HandleRequestError(c, NotFoundError("quota not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "quota not found", "Failed to load quota"))
 		return
 	}
 
@@ -172,7 +172,7 @@ func (s *Server) DeleteUserAPIQuota(c *gin.Context, userId openapi_types.UUID) {
 	// Delete quota
 	if err := GlobalUserAPIQuotaStore.Delete(c.Request.Context(), userID.String()); err != nil {
 		logger.Error("failed to delete user API quota for %s: %v", userID, err)
-		HandleRequestError(c, NotFoundError("quota not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "quota not found", "Failed to delete quota"))
 		return
 	}
 
@@ -271,7 +271,7 @@ func (s *Server) GetWebhookQuota(c *gin.Context, userId openapi_types.UUID) {
 	quota, err := GlobalWebhookQuotaStore.Get(c.Request.Context(), userID.String())
 	if err != nil {
 		logger.Error("Webhook quota not found for user %s: %v", userID, err)
-		HandleRequestError(c, NotFoundError("quota not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "quota not found", "Failed to load quota"))
 		return
 	}
 
@@ -377,7 +377,7 @@ func (s *Server) DeleteWebhookQuota(c *gin.Context, userId openapi_types.UUID) {
 	// Delete quota
 	if err := GlobalWebhookQuotaStore.Delete(c.Request.Context(), userID.String()); err != nil {
 		logger.Error("failed to delete webhook quota for %s: %v", userID, err)
-		HandleRequestError(c, NotFoundError("quota not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "quota not found", "Failed to delete quota"))
 		return
 	}
 
@@ -464,7 +464,7 @@ func (s *Server) GetAddonInvocationQuota(c *gin.Context, userId openapi_types.UU
 	quota, err := GlobalAddonInvocationQuotaStore.Get(context.Background(), userID)
 	if err != nil {
 		logger.Error("Addon invocation quota not found for user %s: %v", userID, err)
-		HandleRequestError(c, NotFoundError("quota not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "quota not found", "Failed to load quota"))
 		return
 	}
 
@@ -552,7 +552,7 @@ func (s *Server) DeleteAddonInvocationQuota(c *gin.Context, userId openapi_types
 	// Delete quota
 	if err := GlobalAddonInvocationQuotaStore.Delete(context.Background(), userID); err != nil {
 		logger.Error("failed to delete addon invocation quota for %s: %v", userID, err)
-		HandleRequestError(c, NotFoundError("quota not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "quota not found", "Failed to delete quota"))
 		return
 	}
 

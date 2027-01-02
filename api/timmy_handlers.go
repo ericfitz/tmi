@@ -603,7 +603,7 @@ func (s *Server) RequestDocumentAccess(c *gin.Context, threatModelId ThreatModel
 
 	doc, err := GlobalDocumentRepository.Get(c.Request.Context(), documentId.String())
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Document not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Document not found", "Failed to load document"))
 		return
 	}
 

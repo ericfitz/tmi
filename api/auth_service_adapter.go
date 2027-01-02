@@ -170,11 +170,8 @@ func (a *AuthServiceAdapter) Me(c *gin.Context) {
 	// Fetch user by provider + provider_user_id (unambiguous lookup)
 	user, err := a.service.GetUserByProviderID(c.Request.Context(), provider, providerUserID)
 	if err != nil {
-		slogging.Get().WithContext(c).Warn("AuthServiceAdapter: User not found by provider ID (provider: %s, provider_user_id: %s): %v", provider, providerUserID, err)
-		c.JSON(http.StatusNotFound, Error{
-			Error:            ErrorError(errcode.NotFound),
-			ErrorDescription: "User not found",
-		})
+		slogging.Get().WithContext(c).Warn("AuthServiceAdapter: cannot load user by provider ID (provider: %s, provider_user_id: %s): %v", provider, providerUserID, err)
+		HandleRequestError(c, StoreErrorToRequestError(err, "User not found", "Failed to load user"))
 		return
 	}
 
