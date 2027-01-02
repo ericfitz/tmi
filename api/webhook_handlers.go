@@ -224,7 +224,7 @@ func (s *Server) GetWebhookSubscription(c *gin.Context, webhookId openapi_types.
 	subscription, err := GlobalWebhookSubscriptionStore.Get(c.Request.Context(), webhookId.String())
 	if err != nil {
 		logger.Error("failed to get subscription %s: %v", webhookId, err)
-		HandleRequestError(c, NotFoundError("subscription not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "subscription not found", "Failed to load subscription"))
 		return
 	}
 
@@ -242,7 +242,7 @@ func (s *Server) DeleteWebhookSubscription(c *gin.Context, webhookId openapi_typ
 	subscription, err := GlobalWebhookSubscriptionStore.Get(c.Request.Context(), webhookId.String())
 	if err != nil {
 		logger.Error("failed to get subscription %s: %v", webhookId, err)
-		HandleRequestError(c, NotFoundError("subscription not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "subscription not found", "Failed to load subscription"))
 		return
 	}
 
@@ -304,11 +304,7 @@ func (s *Server) PatchAdminWebhookSubscription(c *gin.Context, webhookId openapi
 	existing, err := GlobalWebhookSubscriptionStore.Get(ctx, webhookId.String())
 	if err != nil {
 		logger.Error("failed to get subscription %s: %v", webhookId, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Subscription not found",
-		})
+		HandleRequestError(c, StoreErrorToRequestError(err, "Subscription not found", "Failed to load subscription"))
 		return
 	}
 
@@ -492,7 +488,7 @@ func (s *Server) TestWebhookSubscription(c *gin.Context, webhookId openapi_types
 	subscription, err := GlobalWebhookSubscriptionStore.Get(c.Request.Context(), webhookId.String())
 	if err != nil {
 		logger.Error("failed to get subscription %s: %v", webhookId, err)
-		HandleRequestError(c, NotFoundError("subscription not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "subscription not found", "Failed to load subscription"))
 		return
 	}
 
@@ -591,7 +587,7 @@ func (s *Server) ListWebhookDeliveries(c *gin.Context, params ListWebhookDeliver
 		_, subErr := GlobalWebhookSubscriptionStore.Get(ctx, params.SubscriptionId.String())
 		if subErr != nil {
 			logger.Error("failed to get subscription %s: %v", params.SubscriptionId, subErr)
-			HandleRequestError(c, NotFoundError("subscription not found"))
+			HandleRequestError(c, StoreErrorToRequestError(subErr, "subscription not found", "Failed to load subscription"))
 			return
 		}
 
@@ -654,7 +650,7 @@ func (s *Server) GetWebhookDelivery(c *gin.Context, deliveryId openapi_types.UUI
 	record, err := GlobalWebhookDeliveryRedisStore.Get(c.Request.Context(), deliveryId)
 	if err != nil {
 		logger.Error("failed to get delivery %s: %v", deliveryId, err)
-		HandleRequestError(c, NotFoundError("delivery not found"))
+		HandleRequestError(c, StoreErrorToRequestError(err, "delivery not found", "Failed to load delivery"))
 		return
 	}
 

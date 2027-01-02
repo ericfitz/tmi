@@ -112,7 +112,7 @@ func (h *ThreatModelHandler) GetThreatModelByID(c *gin.Context) {
 	// this route via the x-tmi-authz declaration in tmi-openapi.json.
 	tm, err := ThreatModelStore.Get(id)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -450,7 +450,7 @@ func (h *ThreatModelHandler) UpdateThreatModel(c *gin.Context) {
 	// Get existing threat model
 	tm, err := ThreatModelStore.Get(id)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -889,7 +889,7 @@ func (h *ThreatModelHandler) DeleteThreatModel(c *gin.Context) {
 	// Get threat model from store
 	tm, err := ThreatModelStore.Get(id)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -1242,11 +1242,7 @@ func (h *ThreatModelHandler) getExistingThreatModel(c *gin.Context, id string) (
 	// If not in context, fetch it directly
 	tm, err := ThreatModelStore.Get(id)
 	if err != nil {
-		return zero, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Threat model not found",
-		}
+		return zero, storeLookupError(c, err, "Threat model not found", "Failed to load threat model")
 	}
 
 	return tm, nil

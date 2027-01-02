@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ericfitz/tmi/internal/crypto"
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -52,7 +53,7 @@ func (m *mockDeliveryRedisStore) Get(_ context.Context, id uuid.UUID) (*WebhookD
 	if r, ok := m.records[id]; ok {
 		return r, nil
 	}
-	return nil, fmt.Errorf("delivery record not found or expired: %s", id)
+	return nil, fmt.Errorf("delivery record %s: %w", id, dberrors.ErrNotFound)
 }
 
 func (m *mockDeliveryRedisStore) Update(_ context.Context, record *WebhookDeliveryRecord) error {

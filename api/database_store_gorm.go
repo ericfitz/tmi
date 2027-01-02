@@ -171,7 +171,7 @@ func (s *GormThreatModelStore) Get(id string) (ThreatModel, error) {
 	// Validate UUID format (no lock needed)
 	if _, err := uuid.Parse(id); err != nil {
 		logger.Error("Invalid UUID format id=%s error=%v", id, err)
-		return ThreatModel{}, fmt.Errorf("invalid UUID format: %w", err)
+		return ThreatModel{}, fmt.Errorf("invalid UUID format: %w", dberrors.Wrap(err, dberrors.ErrNotFound))
 	}
 
 	// Check response cache before acquiring lock (avoids holding lock during Redis round-trip)
@@ -226,7 +226,7 @@ func (s *GormThreatModelStore) getAuthorizationInternal(id string, includeDelete
 	defer s.mutex.RUnlock()
 
 	if _, err := uuid.Parse(id); err != nil {
-		return nil, User{}, fmt.Errorf("invalid UUID format: %w", err)
+		return nil, User{}, fmt.Errorf("invalid UUID format: %w", dberrors.Wrap(err, dberrors.ErrNotFound))
 	}
 
 	// Verify threat model exists and load owner

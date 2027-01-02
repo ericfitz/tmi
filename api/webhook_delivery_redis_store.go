@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ericfitz/tmi/auth/db"
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/slogging"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -209,10 +210,10 @@ func (s *WebhookDeliveryRedisStore) Get(ctx context.Context, id uuid.UUID) (*Web
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
 			logger.Debug("delivery record not found: id=%s", id)
-			return nil, fmt.Errorf("delivery record not found or expired: %s", id)
+			return nil, fmt.Errorf("delivery record %s: %w", id, dberrors.ErrNotFound)
 		}
 		logger.Error("failed to get delivery record %s: %v", id, err)
-		return nil, fmt.Errorf("failed to get delivery record: %w", err)
+		return nil, fmt.Errorf("failed to get delivery record: %w", dberrors.Classify(err))
 	}
 
 	var record WebhookDeliveryRecord

@@ -46,7 +46,7 @@ func (m *mockUserAPIQuotaStore) Get(_ context.Context, userID string) (UserAPIQu
 	if q, ok := m.quotas[userID]; ok {
 		return q, nil
 	}
-	return UserAPIQuota{}, errors.New("not found")
+	return UserAPIQuota{}, ErrUserAPIQuotaNotFound
 }
 
 func (m *mockUserAPIQuotaStore) GetOrDefault(_ context.Context, userID string) UserAPIQuota {
@@ -107,7 +107,7 @@ func (m *mockUserAPIQuotaStore) Delete(_ context.Context, userID string) error {
 		return m.deleteErr
 	}
 	if _, ok := m.quotas[userID]; !ok {
-		return errors.New("not found")
+		return ErrUserAPIQuotaNotFound
 	}
 	delete(m.quotas, userID)
 	return nil
@@ -146,7 +146,7 @@ func (m *mockAdminWebhookQuotaStore) Get(_ context.Context, ownerID string) (DBW
 	if q, ok := m.quotas[ownerID]; ok {
 		return q, nil
 	}
-	return DBWebhookQuota{}, errors.New("not found")
+	return DBWebhookQuota{}, ErrWebhookQuotaNotFound
 }
 
 func (m *mockAdminWebhookQuotaStore) GetOrDefault(_ context.Context, ownerID string) DBWebhookQuota {
@@ -209,7 +209,7 @@ func (m *mockAdminWebhookQuotaStore) Delete(_ context.Context, ownerID string) e
 		return m.deleteErr
 	}
 	if _, ok := m.quotas[ownerID]; !ok {
-		return errors.New("not found")
+		return ErrWebhookQuotaNotFound
 	}
 	delete(m.quotas, ownerID)
 	return nil
@@ -240,7 +240,7 @@ func (m *mockAddonInvocationQuotaStore) Get(_ context.Context, ownerID uuid.UUID
 	if q, ok := m.quotas[ownerID.String()]; ok {
 		return q, nil
 	}
-	return nil, errors.New("not found")
+	return nil, ErrAddonQuotaNotFound
 }
 
 func (m *mockAddonInvocationQuotaStore) GetOrDefault(_ context.Context, ownerID uuid.UUID) (*AddonInvocationQuota, error) {
@@ -299,7 +299,7 @@ func (m *mockAddonInvocationQuotaStore) Delete(_ context.Context, ownerID uuid.U
 		return m.deleteErr
 	}
 	if _, ok := m.quotas[ownerID.String()]; !ok {
-		return errors.New("not found")
+		return ErrAddonQuotaNotFound
 	}
 	delete(m.quotas, ownerID.String())
 	return nil

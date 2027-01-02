@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +44,7 @@ func (m *mockWebhookSubscriptionStore) Get(_ context.Context, id string) (DBWebh
 	if sub, ok := m.subscriptions[id]; ok {
 		return sub, nil
 	}
-	return DBWebhookSubscription{}, errors.New("not found")
+	return DBWebhookSubscription{}, ErrWebhookNotFound
 }
 
 func (m *mockWebhookSubscriptionStore) List(_ context.Context, offset, limit int, filter func(DBWebhookSubscription) bool) []DBWebhookSubscription {
@@ -199,7 +198,7 @@ func (m *mockWebhookSubscriptionStore) UpdateStatus(_ context.Context, id, statu
 		m.subscriptions[id] = sub
 		return nil
 	}
-	return errors.New("not found")
+	return ErrWebhookNotFound
 }
 
 func (m *mockWebhookSubscriptionStore) UpdateChallenge(_ context.Context, id, challenge string, challengesSent int) error {
@@ -212,7 +211,7 @@ func (m *mockWebhookSubscriptionStore) UpdateChallenge(_ context.Context, id, ch
 		m.subscriptions[id] = sub
 		return nil
 	}
-	return errors.New("not found")
+	return ErrWebhookNotFound
 }
 
 func (m *mockWebhookSubscriptionStore) UpdatePublicationStats(_ context.Context, id string, success bool) error {
@@ -230,7 +229,7 @@ func (m *mockWebhookSubscriptionStore) UpdatePublicationStats(_ context.Context,
 		m.subscriptions[id] = sub
 		return nil
 	}
-	return errors.New("not found")
+	return ErrWebhookNotFound
 }
 
 func (m *mockWebhookSubscriptionStore) ListPendingVerification(_ context.Context) ([]DBWebhookSubscription, error) {
@@ -308,7 +307,7 @@ func (m *mockWebhookQuotaStore) Get(_ context.Context, ownerID string) (DBWebhoo
 	if q, ok := m.quotas[ownerID]; ok {
 		return q, nil
 	}
-	return DBWebhookQuota{}, errors.New("not found")
+	return DBWebhookQuota{}, ErrWebhookQuotaNotFound
 }
 
 func (m *mockWebhookQuotaStore) GetOrDefault(_ context.Context, ownerID string) DBWebhookQuota {

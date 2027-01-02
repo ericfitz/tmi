@@ -28,11 +28,8 @@ func (s *Server) getAutomationUser(c *gin.Context, internalUuid openapi_types.UU
 
 	user, err := GlobalUserStore.Get(c.Request.Context(), internalUuid)
 	if err != nil {
-		logger.Warn("Admin client credentials: user not found: %s", internalUuid)
-		c.JSON(http.StatusNotFound, Error{
-			Error:            ErrorError(errcode.NotFound),
-			ErrorDescription: "User not found",
-		})
+		logger.Warn("Admin client credentials: cannot load user %s", internalUuid)
+		HandleRequestError(c, storeLookupError(c, err, "User not found", "Failed to load user"))
 		return nil
 	}
 

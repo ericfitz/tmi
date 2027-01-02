@@ -233,7 +233,7 @@ func (m *MockThreatModelStore) Get(id string) (ThreatModel, error) {
 	if item, exists := m.data[id]; exists {
 		// Filter out soft-deleted entities
 		if item.DeletedAt != nil {
-			return ThreatModel{}, fmt.Errorf("threat model not found")
+			return ThreatModel{}, ErrThreatModelNotFound
 		}
 		// Dynamically load diagrams from DiagramStore
 		var diagrams []DfdDiagram
@@ -252,7 +252,7 @@ func (m *MockThreatModelStore) Get(id string) (ThreatModel, error) {
 		}
 		return item, nil
 	}
-	return ThreatModel{}, fmt.Errorf("threat model not found")
+	return ThreatModel{}, ErrThreatModelNotFound
 }
 
 func (m *MockThreatModelStore) ListWithCounts(offset, limit int, filter func(ThreatModel) bool, filters *ThreatModelFilters) ([]TMListItem, int, error) {
@@ -486,7 +486,7 @@ func (m *MockThreatModelStore) GetIncludingDeleted(id string) (ThreatModel, erro
 	if item, exists := m.data[id]; exists {
 		return item, nil
 	}
-	return ThreatModel{}, fmt.Errorf("threat model not found")
+	return ThreatModel{}, ErrThreatModelNotFound
 }
 
 func (m *MockThreatModelStore) GetAuthorization(id string) ([]Authorization, User, error) {
@@ -540,7 +540,7 @@ func (m *MockDiagramStore) Get(id string) (DfdDiagram, error) {
 	if item, exists := m.data[id]; exists {
 		return item, nil
 	}
-	return DfdDiagram{}, fmt.Errorf("diagram not found")
+	return DfdDiagram{}, ErrDiagramNotFound
 }
 
 func (m *MockDiagramStore) GetThreatModelID(diagramID string) (string, error) {
@@ -603,7 +603,7 @@ func (m *MockDiagramStore) GetIncludingDeleted(id string) (DfdDiagram, error) {
 	if item, exists := m.data[id]; exists {
 		return item, nil
 	}
-	return DfdDiagram{}, fmt.Errorf("diagram not found")
+	return DfdDiagram{}, ErrDiagramNotFound
 }
 
 func (m *MockDiagramStore) GetBatch(ids []string) ([]DfdDiagram, error) {

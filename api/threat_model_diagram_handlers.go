@@ -35,7 +35,7 @@ func (h *ThreatModelDiagramHandler) GetDiagrams(c *gin.Context, threatModelId st
 	// threat model for the diagram listing only.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -128,7 +128,7 @@ func (h *ThreatModelDiagramHandler) CreateDiagram(c *gin.Context, threatModelId 
 	// AuthzMiddleware (#365) has already enforced ownership=writer on this
 	// route. Verify the parent threat model exists.
 	if _, err := ThreatModelStore.Get(threatModelId); err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -208,7 +208,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramByID(c *gin.Context, threatModelId
 	// route. Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -231,7 +231,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramByID(c *gin.Context, threatModelId
 	// Get diagram from store
 	diagram, err := DiagramStore.Get(diagramId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Diagram not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Diagram not found", "Failed to load diagram"))
 		return
 	}
 
@@ -260,7 +260,7 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 	// Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -289,7 +289,7 @@ func (h *ThreatModelDiagramHandler) UpdateDiagram(c *gin.Context, threatModelId,
 	// Get existing diagram
 	existingDiagram, err := DiagramStore.Get(diagramId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Diagram not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Diagram not found", "Failed to load diagram"))
 		return
 	}
 
@@ -411,7 +411,7 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 	// route. Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -440,7 +440,7 @@ func (h *ThreatModelDiagramHandler) PatchDiagram(c *gin.Context, threatModelId, 
 	// Get existing diagram
 	existingDiagram, err := DiagramStore.Get(diagramId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Diagram not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Diagram not found", "Failed to load diagram"))
 		return
 	}
 
@@ -571,7 +571,7 @@ func (h *ThreatModelDiagramHandler) DeleteDiagram(c *gin.Context, threatModelId,
 	// route. Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -635,7 +635,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramCollaborate(c *gin.Context, threat
 	// Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -658,7 +658,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramCollaborate(c *gin.Context, threat
 	// Get diagram from store
 	_, err = DiagramStore.Get(diagramId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Diagram not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Diagram not found", "Failed to load diagram"))
 		return
 	}
 
@@ -698,7 +698,7 @@ func (h *ThreatModelDiagramHandler) CreateDiagramCollaborate(c *gin.Context, thr
 	// Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -721,7 +721,7 @@ func (h *ThreatModelDiagramHandler) CreateDiagramCollaborate(c *gin.Context, thr
 	// Get diagram from store
 	_, err = DiagramStore.Get(diagramId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Diagram not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Diagram not found", "Failed to load diagram"))
 		return
 	}
 
@@ -776,7 +776,7 @@ func (h *ThreatModelDiagramHandler) DeleteDiagramCollaborate(c *gin.Context, thr
 	// Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -863,7 +863,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramModel(c *gin.Context, threatModelI
 	// route. Load the threat model to verify diagram parentage below.
 	tm, err := ThreatModelStore.Get(threatModelId.String())
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Threat model not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to load threat model"))
 		return
 	}
 
@@ -886,7 +886,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramModel(c *gin.Context, threatModelI
 	// Get full diagram from store
 	diagram, err := DiagramStore.Get(diagramId.String())
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Diagram not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Diagram not found", "Failed to load diagram"))
 		return
 	}
 

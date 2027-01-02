@@ -14,6 +14,7 @@ import (
 
 	"github.com/ericfitz/tmi/api/models"
 	"github.com/ericfitz/tmi/internal/config"
+	"github.com/ericfitz/tmi/internal/dberrors"
 	"github.com/ericfitz/tmi/internal/errcode"
 	"github.com/ericfitz/tmi/internal/llm"
 	"github.com/ericfitz/tmi/internal/slogging"
@@ -244,7 +245,11 @@ func (sm *TimmySessionManager) HandleMessage(
 	// Get session
 	session, err := GlobalTimmySessionStore.Get(ctx, sessionID)
 	if err != nil {
-		return nil, WithDetailCode(NotFoundError("session not found"), errcode.DetailSessionNotFound)
+		if errors.Is(err, dberrors.ErrNotFound) {
+			return nil, WithDetailCode(NotFoundError("session not found"), errcode.DetailSessionNotFound)
+		}
+		logger.Error("Failed to load Timmy session %s: %v", sessionID, err)
+		return nil, StoreErrorToRequestError(err, "session not found", "Failed to load session")
 	}
 
 	const sessionStatusActive = "active"

@@ -134,11 +134,7 @@ func GetAddon(c *gin.Context) {
 	addon, err := GlobalAddonStore.Get(c.Request.Context(), addonID)
 	if err != nil {
 		logger.Error("Failed to get add-on: id=%s, error=%v", addonID, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Add-on not found",
-		})
+		HandleRequestError(c, StoreErrorToRequestError(err, "Add-on not found", "Failed to load add-on"))
 		return
 	}
 
@@ -411,11 +407,7 @@ func DeleteAddon(c *gin.Context) {
 	// Delete add-on
 	if err := GlobalAddonStore.Delete(c.Request.Context(), addonID); err != nil {
 		logger.Error("Failed to delete add-on: id=%s, error=%v", addonID, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Add-on not found",
-		})
+		HandleRequestError(c, StoreErrorToRequestError(err, "Add-on not found", "Failed to delete add-on"))
 		return
 	}
 

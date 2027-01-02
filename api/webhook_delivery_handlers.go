@@ -72,11 +72,7 @@ func GetWebhookDeliveryStatus(c *gin.Context) {
 	record, err := GlobalWebhookDeliveryRedisStore.Get(c.Request.Context(), deliveryID)
 	if err != nil {
 		logger.Error("Failed to get delivery record: id=%s, error=%v", deliveryID, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Delivery record not found or expired",
-		})
+		HandleRequestError(c, StoreErrorToRequestError(err, "Delivery record not found or expired", "Failed to load delivery record"))
 		return
 	}
 
@@ -212,11 +208,7 @@ func UpdateWebhookDeliveryStatus(c *gin.Context) {
 	record, err := GlobalWebhookDeliveryRedisStore.Get(c.Request.Context(), deliveryID)
 	if err != nil {
 		logger.Error("Failed to get delivery record: id=%s, error=%v", deliveryID, err)
-		HandleRequestError(c, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Delivery record not found or expired",
-		})
+		HandleRequestError(c, StoreErrorToRequestError(err, "Delivery record not found or expired", "Failed to load delivery record"))
 		return
 	}
 
@@ -548,7 +540,7 @@ func CancelWebhookDelivery(c *gin.Context) {
 	}
 	record, err := GlobalWebhookDeliveryRedisStore.Get(c.Request.Context(), deliveryID)
 	if err != nil {
-		HandleRequestError(c, &RequestError{Status: http.StatusNotFound, Code: errcode.NotFound, Message: "Delivery record not found or expired"})
+		HandleRequestError(c, storeLookupError(c, err, "Delivery record not found or expired", "Failed to load delivery record"))
 		return
 	}
 	if err := verifyDeliveryJWTAccess(c, record); err != nil {

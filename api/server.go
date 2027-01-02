@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -233,7 +232,7 @@ func NewServer(wsLoggingConfig slogging.WebSocketLoggingConfig, inactivityTimeou
 					return err
 				}
 				if survey == nil {
-					return fmt.Errorf("survey not found")
+					return ErrSurveyNotFound
 				}
 				return nil
 			}),
@@ -244,7 +243,7 @@ func NewServer(wsLoggingConfig slogging.WebSocketLoggingConfig, inactivityTimeou
 					return err
 				}
 				if resp == nil {
-					return fmt.Errorf("survey response not found")
+					return ErrSurveyResponseNotFound
 				}
 				return nil
 			}),

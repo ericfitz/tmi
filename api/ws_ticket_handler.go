@@ -44,7 +44,7 @@ func (s *Server) GetWsTicket(c *gin.Context, params GetWsTicketParams) {
 	// connected clients because the user hasn't connected via WebSocket yet.
 	tm, err := ThreatModelStore.Get(session.ThreatModelID)
 	if err != nil {
-		HandleRequestError(c, NotFoundError("Collaboration session not found"))
+		HandleRequestError(c, storeLookupError(c, err, "Collaboration session not found", "Failed to load collaboration session"))
 		return
 	}
 

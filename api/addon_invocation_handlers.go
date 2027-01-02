@@ -105,11 +105,7 @@ func validateAddonInvocationRequest(c *gin.Context, addonID uuid.UUID) (*InvokeA
 	addon, err := GlobalAddonStore.Get(c.Request.Context(), addonID)
 	if err != nil {
 		logger.Error("Failed to get add-on: id=%s, error=%v", addonID, err)
-		return nil, "", nil, &RequestError{
-			Status:  http.StatusNotFound,
-			Code:    errcode.NotFound,
-			Message: "Add-on not found",
-		}
+		return nil, "", nil, StoreErrorToRequestError(err, "Add-on not found", "Failed to load add-on")
 	}
 
 	if req.ObjectType != nil && *req.ObjectType != "" && len(addon.Objects) > 0 {
