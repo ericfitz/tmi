@@ -19,11 +19,8 @@ and the active kubectl context must look like a local dev cluster before
 
 Redis access: `make dev-up` deploys Redis as an in-cluster Kubernetes
 Deployment (namespace `tmi-platform`, TLS with the CA mounted at /tls), so
-this script uses `kubectl exec` against that Deployment. Some environments (e.g. the AWS
-overlay) run Redis with `--requirepass`, sourced into the container's own
-`REDIS_PASSWORD` env var; others (local dev) run it unauthenticated. Both
-are handled by asking the container's own shell whether that env var is
-set, rather than assuming one way or the other.
+this script uses `kubectl exec` against that Deployment, with the password
+from Secret/tmi-secrets (see `_redis_password`).
 
 Usage:
     uv run scripts/cats-prep.py
@@ -31,6 +28,7 @@ Usage:
 """
 
 import argparse
+import base64
 import os
 import shlex
 import subprocess
@@ -54,7 +52,7 @@ REDIS_DEPLOYMENT = "redis"
 # `cats.ref_data` rather than read from it, since this script has no
 # dependency on the plugin's config module and the path is a fixed repo
 # convention, not something a developer is expected to change per-run.
-REF_DATA_RELPATH = Path("test") / "results" / "cats" / "cats-test-data.yml"
+REF_DATA_RELPATH = Path(".local") / "cats" / "results" / "cats-test-data.yml"
 
 
 # ---------------------------------------------------------------------------
@@ -218,45 +216,59 @@ def _detect_redis_target(*, allow_any_context: bool) -> list[str] | None:
                 f"Found deployment/{REDIS_DEPLOYMENT} in namespace {REDIS_NAMESPACE}; "
                 "using kubectl exec"
             )
-            return ["kubectl", "exec", "-n", REDIS_NAMESPACE, f"deploy/{REDIS_DEPLOYMENT}", "--"]
+            return ["kubectl", "exec", "-i", "-n", REDIS_NAMESPACE, f"deploy/{REDIS_DEPLOYMENT}", "--"]
     except FileNotFoundError:
         pass  # kubectl not installed
 
     return None
 
 
-def _redis_cli_shell(cli_args: list[str]) -> list[str]:
-    """Build a shell invocation that runs redis-cli over TLS (the container
-    mounts the redis-tls Secret at /tls), with auth iff the container's own
-    REDIS_PASSWORD env var is set.
+def _redis_password() -> str:
+    """Return the current Redis password from Secret/tmi-secrets.
 
-    Every cluster's Redis is TLS + password now (PR 6); the conditional is
-    kept so the script never needs to know or carry the password itself — it is resolved by the
-    container's own shell, not interpolated by us.
+    The container's own REDIS_PASSWORD env var is not usable: tmi-rotator
+    changes the live password and the Secret without restarting Redis, so the
+    env var goes stale at the first rotation (WRONGPASS).
+    """
+    proc = subprocess.run(
+        [
+            "kubectl", "get", "secret", "tmi-secrets", "-n", REDIS_NAMESPACE,
+            "-o", "jsonpath={.data.TMI_REDIS_PASSWORD}",
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"cannot read Secret/tmi-secrets: {proc.stderr.strip()}")
+    if not proc.stdout.strip():
+        raise RuntimeError("Secret/tmi-secrets has no TMI_REDIS_PASSWORD")
+    return base64.b64decode(proc.stdout).decode()
 
-    Auth is passed via the REDISCLI_AUTH env var rather than `-a`: `-a` puts
-    the password on redis-cli's own argv, which is visible to `ps` inside the
-    container for the life of that call (this is also why `-a` normally
-    prints a "using a password on the command line" warning -- REDISCLI_AUTH
-    doesn't trigger it, so --no-auth-warning is no longer needed either).
+
+def _redis_cli(target: list[str], password: str, cli_args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run redis-cli over TLS in the Redis container (redis-tls Secret at /tls).
+
+    The password goes in on stdin and reaches redis-cli as REDISCLI_AUTH, so it
+    is never on a command line, here or in the container.
     """
     quoted = " ".join(shlex.quote(a) for a in cli_args)
-    cli = f"redis-cli --tls --cacert /tls/ca.crt {quoted}"
-    script = f'if [ -n "$REDIS_PASSWORD" ]; then REDISCLI_AUTH="$REDIS_PASSWORD" {cli}; else {cli}; fi'
-    return ["sh", "-c", script]
+    script = (
+        "IFS= read -r REDISCLI_AUTH; export REDISCLI_AUTH; "
+        f"exec redis-cli --tls --cacert /tls/ca.crt {quoted}"
+    )
+    return subprocess.run(
+        [*target, "sh", "-c", script],
+        input=password + "\n", capture_output=True, text=True, check=False,
+    )
 
 
-def _redis_del_pattern(target: list[str], pattern: str) -> int:
+def _redis_del_pattern(target: list[str], password: str, pattern: str) -> int:
     """Scan and delete Redis keys matching *pattern* via the given exec target.
 
     Returns the number of keys deleted. Raises RuntimeError if redis-cli
     itself fails (connection refused, auth error, etc.) so the caller can
     report an actionable failure rather than silently reporting zero.
     """
-    scan = subprocess.run(
-        target + _redis_cli_shell(["--scan", "--pattern", pattern]),
-        capture_output=True, text=True, check=False,
-    )
+    scan = _redis_cli(target, password, ["--scan", "--pattern", pattern])
     if scan.returncode != 0:
         detail = scan.stderr.strip() or scan.stdout.strip() or f"exit code {scan.returncode}"
         raise RuntimeError(f"redis-cli scan failed for pattern {pattern!r}: {detail}")
@@ -266,10 +278,7 @@ def _redis_del_pattern(target: list[str], pattern: str) -> int:
         return 0
 
     key_list = keys.split()
-    dele = subprocess.run(
-        target + _redis_cli_shell(["DEL", *key_list]),
-        capture_output=True, text=True, check=False,
-    )
+    dele = _redis_cli(target, password, ["DEL", *key_list])
     if dele.returncode != 0:
         detail = dele.stderr.strip() or dele.stdout.strip() or f"exit code {dele.returncode}"
         raise RuntimeError(f"redis-cli DEL failed for pattern {pattern!r}: {detail}")
@@ -309,8 +318,9 @@ def main() -> None:
 
     total_cleared = 0
     try:
+        password = _redis_password()
         for pattern in patterns:
-            cleared = _redis_del_pattern(target, pattern)
+            cleared = _redis_del_pattern(target, password, pattern)
             if cleared:
                 log_info(f"Cleared {cleared} key(s) matching {pattern!r}")
             total_cleared += cleared
