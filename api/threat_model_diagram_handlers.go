@@ -674,7 +674,7 @@ func (h *ThreatModelDiagramHandler) GetDiagramCollaborate(c *gin.Context, threat
 	// Build proper CollaborationSession response using the same method as PUT
 	collaborationSession, err := h.wsHub.buildCollaborationSessionFromDiagramSession(c, diagramId, session, user)
 	if err != nil {
-		HandleRequestError(c, ServerError("Failed to build collaboration session response: "+err.Error()))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to build collaboration session response"))
 		return
 	}
 
@@ -751,8 +751,7 @@ func (h *ThreatModelDiagramHandler) CreateDiagramCollaborate(c *gin.Context, thr
 	// Build proper CollaborationSession response
 	collaborationSession, err := h.wsHub.buildCollaborationSessionFromDiagramSession(c, diagramId, session, user)
 	if err != nil {
-		// Temporarily return detailed error for debugging
-		HandleRequestError(c, ServerError("Failed to build collaboration session response: "+err.Error()))
+		HandleRequestError(c, storeLookupError(c, err, "Threat model not found", "Failed to build collaboration session response"))
 		return
 	}
 

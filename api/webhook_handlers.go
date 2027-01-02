@@ -465,7 +465,11 @@ func (s *Server) validatePatchedWebhookSubscription(ctx context.Context, patched
 		changed := existing.ThreatModelId == nil || *existing.ThreatModelId != *patched.ThreatModelId
 		if changed {
 			if _, err := ThreatModelStore.Get(patched.ThreatModelId.String()); err != nil {
-				return InvalidInputError("threat_model_id does not refer to an existing threat model")
+				if errors.Is(err, dberrors.ErrNotFound) {
+					return InvalidInputError("threat_model_id does not refer to an existing threat model")
+				}
+				slogging.Get().Error("failed to load threat model %s: %v", patched.ThreatModelId, err)
+				return StoreErrorToRequestError(err, "Threat model not found", "Failed to load threat model")
 			}
 		}
 	}

@@ -62,6 +62,7 @@ func TestStoreLookup_FailureIsNotReportedAs404(t *testing.T) {
 		},
 		"metadata parent check": func(c *gin.Context) { metadata.checkParentExists(c, id) },
 		"restore":               func(c *gin.Context) { HandleRestoreThreatModel(c, id.String()) },
+		"child restore":         func(c *gin.Context) { HandleRestoreDiagram(c, id.String(), id.String()) },
 	}
 	cases := []struct {
 		name   string
@@ -113,4 +114,22 @@ func TestStoreLookup_WebhookDeliveryErrors(t *testing.T) {
 	mini.Close()
 	_, err = store.Get(context.Background(), uuid.New())
 	assert.ErrorIs(t, err, dberrors.ErrTransient)
+}
+
+// A webhook PATCH blames the client only when the threat model is missing.
+func TestStoreLookup_WebhookPatchThreatModel(t *testing.T) {
+	saved := ThreatModelStore
+	t.Cleanup(func() { ThreatModelStore = saved })
+	tmID := uuid.New()
+	patched := DBWebhookSubscription{ThreatModelId: &tmID}
+	for err, status := range map[error]int{
+		ErrThreatModelNotFound:   http.StatusBadRequest,
+		dberrors.ErrTransient:    http.StatusServiceUnavailable,
+		errors.New("unexpected"): http.StatusInternalServerError,
+	} {
+		ThreatModelStore = &failingThreatModelStore{err: err}
+		reqErr := (&Server{}).validatePatchedWebhookSubscription(context.Background(), patched, DBWebhookSubscription{}, nil)
+		require.NotNil(t, reqErr)
+		assert.Equal(t, status, reqErr.Status, err.Error())
+	}
 }
